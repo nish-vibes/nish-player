@@ -82,11 +82,11 @@ def load(path):
     return data, missing
 
 
-def new_state(tracks):
-    """A project with neutral settings for [(path, name)] (used for YouTube imports)."""
+def new_state(tracks, auto440=False):
+    """A project with neutral settings for [(path, name)] (used for imports)."""
     return {"tracks": [{"file": str(p), "name": n, "volume": 1.0, "mute": False, "solo": False}
                        for p, n in tracks],
-            "speed": 1.0, "pitch": 0, "fine": 0, "auto440": False, "auto440_result": None,
+            "speed": 1.0, "pitch": 0, "fine": 0, "auto440": bool(auto440), "auto440_result": None,
             "loop": {"on": False, "start": None, "end": None, "fade": 1.0}, "master": None}
 
 

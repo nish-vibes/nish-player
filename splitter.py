@@ -54,7 +54,7 @@ DEFAULTS = {
     "out": {"original": True, "karaoke": False, "stems": False, "stems6": True},
     "tune": {"original": True, "karaoke": True, "stems": True},
     "workspace": True,
-    "open_folder": False,       # open the song's folder when the import is done
+    "open_folder": False,       # open the song's folder when done (on when no stems are made)
     "source": "youtube",        # "youtube" (a link) or "file" (a file on this computer)
     "stems_last": "stems6",     # 4 or 6 stems, used when Stems is ticked again
     "show_files": False,        # the Split dialog's file list, folded away by default
@@ -230,7 +230,9 @@ def workspace_keys(opts, local=False):
         return FOUR
     if out["karaoke"]:
         return ["karaoke"]
-    return ["tuned", "original"]       # the tuned copy if there is one, else the original
+    # the original itself: the player's Auto 440 follows the sheet's "Tune to A = 440" for it (live,
+    # so it can be switched off), instead of loading the tuned copy
+    return ["original"]
 
 
 def song_folder_of(folder, opts=None):
@@ -546,17 +548,19 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
         for k in workspace_keys(opts, local):
             if k in files:
                 load.append((files[k], labels.get(k, name)))
-                if k == "tuned":
-                    break                         # the tuned copy instead of the original
+            elif k == "original":                 # a file from this computer that wasn't copied
+                load.append((orig, "Original"))
+        auto440 = bool(tune.get("original")) and [k for k in workspace_keys(opts, local)] == ["original"]
         proj = None
         if load:
             import project
             try:   # a project in the song folder, so the song can be opened again later
-                proj = project.save(folder / project_rel(name, artist), project.new_state(load))
+                proj = project.save(folder / project_rel(name, artist), project.new_state(load, auto440=auto440))
             except Exception:
                 traceback.print_exc()
                 proj = None
         return {"folder": folder, "files": files, "load": load, "tuning": tuning_text, "name": name,
+                "auto440": auto440,
                 "artist": artist_name(artist),
                 "project": proj}
     finally:

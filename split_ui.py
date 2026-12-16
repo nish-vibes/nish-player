@@ -300,9 +300,10 @@ class SplitPopover:
         row.pack(fill="x")
         when = ctk.CTkFrame(row, fg_color="transparent")
         when.pack(side="left")
-        self.ws_var = tk.BooleanVar(value=self.s["workspace"])
-        self.folder_var = tk.BooleanVar(value=self.s.get("open_folder", False))
-        for text, var in (("Open in player when done", self.ws_var), ("Open folder when done", self.folder_var)):
+        # the song always goes into the player (stems, else karaoke, else the original); asked first
+        # when tracks are open. "Open folder when done" is on when no stems are made (set by Stems).
+        self.open_folder_var = tk.BooleanVar(value=self.s.get("open_folder", False))
+        for text, var in (("Open folder when done", self.open_folder_var),):
             ctk.CTkSwitch(when, text=text, variable=var, font=font(13), text_color=TEXT2,
                           progress_color=ACCENT, button_color=SWITCH_KNOB, button_hover_color=SWITCH_KNOB,
                           fg_color=SWITCH_OFF, switch_width=36, switch_height=20,
@@ -379,8 +380,8 @@ class SplitPopover:
 
     def opts(self):
         o = dict(self.s)
-        o["workspace"] = self.ws_var.get()
-        o["open_folder"] = self.folder_var.get()
+        o["workspace"] = True
+        o["open_folder"] = bool(self.open_folder_var.get())
         return o
 
     def current_name(self):
@@ -481,6 +482,8 @@ class SplitPopover:
             self.s["stems_last"] = key
         else:
             out[key] = not out[key]
+        if key in ("stems_box", "stems", "stems6"):        # no stems: show the folder when done
+            self.open_folder_var.set(not (out["stems"] or out["stems6"]))
         self.save()
         self.refresh_setup()
 
@@ -773,7 +776,14 @@ class SplitPopover:
             open_in_folder(job.result)
 
     # ----- start -----
-    def start(self):
+    def _start_after_ask(self, into):
+        if into is None:
+            return                                       # Cancel: back to the sheet as it was
+        if into == "replace" and not self.app.confirm_discard():
+            return                                       # unsaved changes: the user cancelled
+        self.start(into=into)
+
+    def start(self, into=None):
         src = self.current_source()
         if not src or not (splitter.is_url(src) or os.path.isfile(src)) or \
                 (self.source() == "file" and not os.path.isfile(src)):
@@ -783,6 +793,15 @@ class SplitPopover:
             return
         if self.app.split_job and self.app.split_job.running:
             return
+        if self.app.lanes and into is None:
+            n = len(self.app.lanes)
+            self.app.ask_choice(
+                "Tracks are open", f"There {'is' if n == 1 else 'are'} {n} track{'s' if n != 1 else ''} in the "
+                "player. What should happen with the imported song?",
+                [("Replace tracks", "replace", True), ("Add to tracks", "add", False),
+                 ("Download only", "download", False), ("Cancel", None, False)],
+                lambda v: self._start_after_ask(v))
+            return
         self.save()
         name = self.name_var.get().strip()
         if not name and self.info and self.info.get("title"):
@@ -790,7 +809,10 @@ class SplitPopover:
         artist = self.known_artist() or ""
         if name:
             name = splitter.free_name(self.opts(), artist, name)   # 'My Song (2)' when the notice showed
-        self.app.split_job = SplitJob(self.app, src, name, self.opts(), artist=artist)
+        opts = self.opts()
+        opts["workspace"] = into != "download"           # Download only: saved, not opened
+        opts["into"] = into or "add"
+        self.app.split_job = SplitJob(self.app, src, name, opts, artist=artist)
         self.show("work")
 
     def open_existing(self):

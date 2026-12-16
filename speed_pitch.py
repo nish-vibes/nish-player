@@ -76,6 +76,42 @@ class SpeedPitchMixin:
         win.bind("<Escape>", lambda e: win.destroy())
         win.after(100, lambda: (win.grab_set(), ok.focus_set()) if win.winfo_exists() else None)
 
+    def ask_choice(self, title, text, buttons, on_pick):
+        """A small modal question in the app's own style: buttons = [(label, value, primary)], laid out
+        left to right; on_pick(value) runs after the window closes (Escape or ✕ = None)."""
+        if self.alert_win is not None and self.alert_win.winfo_exists():
+            self.alert_win.destroy()
+        win = self.alert_win = ctk.CTkToplevel(self.root)
+        win.title(title)
+        win.configure(fg_color=HEADER)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 360, self.root.winfo_rooty() + 240))
+        ctk.CTkLabel(win, text=title, font=font(15, "bold"), text_color=TEXT,
+                     anchor="w").pack(anchor="w", padx=24, pady=(20, 6))
+        ctk.CTkLabel(win, text=text, font=font(13), text_color=SOFT, wraplength=440, justify="left",
+                     anchor="w").pack(fill="x", padx=24)
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack(fill="x", padx=24, pady=(18, 18))
+        self.choice_buttons = {}
+
+        def pick(v):
+            if win.winfo_exists():
+                win.grab_release()
+                win.destroy()
+            on_pick(v)
+        first = None
+        for label, value, primary in buttons:
+            b = ToolButton(row, label, lambda v=value: pick(v), height=36, primary=primary)
+            b.pack(side="left", padx=(0, 8))
+            self.choice_buttons[value] = b
+            if primary and first is None:
+                first = b
+        win.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+        win.bind("<Escape>", lambda e: pick(None))
+        win.after(100, lambda: (win.grab_set(), (first or b).focus_set()) if win.winfo_exists() else None)
+        return win
+
     def start_analysis(self):
         self.auto_result = None
         if not self.lanes:

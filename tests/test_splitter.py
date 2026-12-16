@@ -160,7 +160,10 @@ def main():
     t5 = tmp / "out5" / "Unknown Artist" / "Tuned"
     assert sorted(p.name for p in t5.iterdir()) == [
         "Tuned Auto440.flac", "~Unknown Artist - Tuned.nishplayer"], sorted(t5.iterdir())
-    assert res["load"][0][1] == "Original 440 Hz"
+    # no stems, no karaoke: the original goes into the player, with Auto 440 on as chosen on the sheet
+    assert res["load"][0][1] == "Original" and res["auto440"], res["load"]
+    import project
+    assert project.load(res["project"])[0]["auto440"] is True
     ok("karaoke only (MP3, original not copied), original only, only the Auto440 version, nothing chosen refused")
 
     # the library: one folder per artist, shared by its songs; an existing song folder is never written into
