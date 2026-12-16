@@ -51,7 +51,7 @@ click **More info → Run anyway**.
   ```
   Artist\
     My Song\
-      ~Artist - My Song.nish             the project (sorts to the top)
+      ~Artist - My Song.nishplayer       the project (sorts to the top)
       ~Artist - My Song ORIGINAL.opus
       My Song Auto440.flac
       My Song KARAOKE Auto440.mp3
@@ -72,12 +72,13 @@ click **More info → Run anyway**.
   (Demucs) come with the app, so splitting works on the first try, even offline.
 
 - **Projects**: **Save project** (Ctrl+S; Ctrl+Shift+S saves a copy under a new name) writes a small
-  `.nish` file with the tracks, their names, order, volume, mute and solo, speed, pitch, fine-tune,
+  `.nishplayer` file with the tracks, their names, order, volume, mute and solo, speed, pitch, fine-tune,
   Auto 440, volume automation, the loop area and the master fader. The audio isn't copied: the
   project points to the files next to it, so a song folder with its project can be moved or
   copied and still opens.
   **Open project** opens audio files or a project, and the **▾** next to it lists your recent projects.
-  Double-clicking a `.nish` file opens it in NiSH Player (in the running one, if it's open). If a
+  Double-clicking a `.nishplayer` file opens it in NiSH Player (in the running one, if it's open).
+  Projects from 2.1 and older (`.nish`) still open; saving one renames it to `.nishplayer`. If a
   saved project has changes, NiSH Player asks before closing it.
 
 - **Loop area**: drag on the time ruler above the tracks to mark an area; the loop button (next
@@ -177,7 +178,7 @@ updates `theme.py` (`tests/test_colors.py` fails if they don't match).
 `split_ui.py` + `split_choices.py` (the Split dialog), `settings_menu.py` (cogwheel menu),
 `engine.py` (audio: decoding, playback, speed/pitch, export), `splitter.py` (download and AI split),
 `tuning.py` (Auto 440), `apppack.py` (app updates: app + YouTube), `autoupdate.py` (installs them by itself), `ytpack.py` (YouTube support),
-`project.py` (.nish files), `settings.py`, `updater.py` (full updates), `instance.py`
+`project.py` (.nishplayer files), `settings.py`, `updater.py` (full updates), `instance.py`
 (one running app), `theme.py` (colours, fonts, icons), `smoketest.py` (the click-through test).
 
 Track names, settings, Split settings and the log file are stored in `%LOCALAPPDATA%\NiSH Player`.

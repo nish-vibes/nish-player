@@ -431,7 +431,7 @@ def run(app, out_dir):
         section("projects: save, change something, reopen -> everything comes back")
         from tkinter import filedialog as fd
         real_ask = fd.asksaveasfilename
-        fd.asksaveasfilename = lambda **kw: str(out / "Test Project.nish")
+        fd.asksaveasfilename = lambda **kw: str(out / "Test Project.nishplayer")
         lane0 = app.lanes[0]
         lane0.vol.set(55)
         lane0.on_volume(55)
@@ -446,7 +446,7 @@ def run(app, out_dir):
         names = [l.track.label for l in app.lanes]
         assert app.save_project()
         fd.asksaveasfilename = real_ask
-        pth = out / "Test Project.nish"
+        pth = out / "Test Project.nishplayer"
         assert pth.exists() and app.project_path == str(pth) and not app.is_dirty()
         app._update_title()
         assert app.root.title().startswith("Test Project – "), app.root.title()
@@ -454,7 +454,7 @@ def run(app, out_dir):
         app.on_speed(1.0)
         app._update_title()
         assert app.is_dirty() and app.root.title().startswith("● Test Project – "), app.root.title()
-        real_path, app.project_path = app.project_path, str(out / "~Smoke Band - Smoke Song.nish")
+        real_path, app.project_path = app.project_path, str(out / "~Smoke Band - Smoke Song.nishplayer")
         app._update_title()
         assert app.root.title().startswith("● Smoke Band - Smoke Song – "), app.root.title()   # no '~'
         app.project_path = real_path
@@ -489,7 +489,7 @@ def run(app, out_dir):
         log("ok: project saved, '•' when changed, 'save changes?' asked, reopened with names, volume, "
             "mute, speed and loop area; listed under Open ▾")
 
-        section(".nish files open with this app (Windows build only: written for the current user, no admin)")
+        section(".nishplayer files open with this app (Windows build only: written for the current user, no admin)")
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             import instance
             import winreg
@@ -498,7 +498,7 @@ def run(app, out_dir):
                                 r"Software\Classes\NiSHPlayer.Project\shell\open\command") as k:
                 cmd = winreg.QueryValueEx(k, "")[0]
             assert str(Path(sys.executable).resolve()) in cmd and '"%1"' in cmd, cmd
-            log(f"ok: .nish registered for double-click: {cmd}")
+            log(f"ok: .nishplayer registered for double-click: {cmd}")
 
         section("export folder: the open project's (song) folder when there is one")
         proj_path = str(pth)
@@ -563,7 +563,7 @@ def run(app, out_dir):
         app.export_dialog.close()
         st = app.project_state()
         assert st["tracks"][0]["automation"]["on"] and len(st["tracks"][0]["automation"]["points"]) == 3
-        p2 = _proj.save(out / "Automation.nish", st)
+        p2 = _proj.save(out / "Automation.nishplayer", st)
         app.ask_save_changes = lambda: False
         app.open_project(p2)
         for _ in range(100):
@@ -1067,7 +1067,8 @@ def run(app, out_dir):
         yield 0.3
         txt = pop.preview.cget("text")
         assert txt.splitlines()[0] == "Smoke Band\\" and txt.splitlines()[1].strip() == "Smoke Song\\", txt
-        assert txt.splitlines()[2].strip().startswith("~Smoke Band - Smoke Song.nish"), txt     # project at the top
+        # the project at the top
+        assert txt.splitlines()[2].strip().startswith("~Smoke Band - Smoke Song.nishplayer"), txt
         for want in ("~Smoke Band - Smoke Song ORIGINAL.wav", "Smoke Song Auto440.flac",
                      "Smoke Song KARAOKE Auto440.mp3",
                      "Separated Stems - Smoke Song", "Smoke Song Vocals Auto440.flac", "Smoke Song Piano Auto440.flac"):
@@ -1142,7 +1143,7 @@ def run(app, out_dir):
             if not os.environ.get("NISH_FAKE_SPLIT"):
                 assert Path(torch.hub.get_dir()).resolve() == splitter.MODELS_DIR.resolve(), torch.hub.get_dir()
             log(f"ok: AI models bundled with the app: {have}")
-        assert len(made) == 10 and "~Smoke Band - Smoke Song.nish" in made, made
+        assert len(made) == 10 and "~Smoke Band - Smoke Song.nishplayer" in made, made
         assert "Smoke Song KARAOKE Auto440.mp3" in made, made
         t0 = time.time()
         while len(app.lanes) < 6:
@@ -1154,7 +1155,8 @@ def run(app, out_dir):
             if app.project_path:
                 break
             yield 0.1
-        assert app.project_path and Path(app.project_path).name == "~Smoke Band - Smoke Song.nish", app.project_path
+        assert app.project_path and Path(app.project_path).name == "~Smoke Band - Smoke Song.nishplayer", \
+            app.project_path
         assert not app.is_dirty() and project.recent()[0] == str(Path(app.project_path).resolve())
         yield 0.5
         shot("4-youtube-done")

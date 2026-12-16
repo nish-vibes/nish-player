@@ -2,7 +2,7 @@
 an Auto440 copy, a karaoke MP3 and/or stems (AI separation with Demucs), plus a project file.
 
 Folder layout in the library (suffixes are configurable, added after the name with a space):
-    <library>/<Artist>/<Name>/~<Artist> - <Name>.nish          project (sorts to the top)
+    <library>/<Artist>/<Name>/~<Artist> - <Name>.nishplayer    project (sorts to the top)
     <library>/<Artist>/<Name>/~<Artist> - <Name> ORIGINAL.<ext>   original, not re-encoded (Opus saved as .opus)
     <library>/<Artist>/<Name>/<Name> Auto440.flac             the original tuned to A = 440 Hz
     <library>/<Artist>/<Name>/<Name> KARAOKE[ Auto440].mp3    karaoke, always MP3 320
@@ -207,7 +207,7 @@ def clean_artist(info):
 
 def project_rel(name, artist=""):
     """The project file in the song folder; '~' keeps it at the top of the folder."""
-    return f"{top_name(artist, name)}.nish"
+    return f"{top_name(artist, name)}.nishplayer"
 
 
 def model_for(opts, local=False):

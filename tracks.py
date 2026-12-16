@@ -23,19 +23,20 @@ class TracksMixin:
     # ----- files -----
     def open_dialog(self):
         exts = " ".join("*" + e for e in sorted(engine.AUDIO_EXTS))
+        projs = " ".join("*" + e for e in project.EXTS)
         paths = filedialog.askopenfilenames(
             parent=self.root, title="Open audio files or a project", initialdir=self.last_dir,
-            filetypes=[("Audio files and projects", exts + " *" + project.EXT), ("Audio files", exts),
-                       ("NiSH Player projects", "*" + project.EXT), ("All files", "*.*")])
+            filetypes=[("Audio files and projects", exts + " " + projs), ("Audio files", exts),
+                       ("NiSH Player projects", projs), ("All files", "*.*")])
         if paths:
             self.open_paths(paths)
 
     def open_paths(self, paths):
         """Audio files are added; a project file replaces the workspace."""
-        projects = [p for p in paths if str(p).lower().endswith(project.EXT)]
+        projects = [p for p in paths if project.is_project(p)]
         if projects:
             self.open_project(projects[0])
-        audio = [p for p in paths if not str(p).lower().endswith(project.EXT)]
+        audio = [p for p in paths if not project.is_project(p)]
         if audio:
             self.add_files(audio)
 

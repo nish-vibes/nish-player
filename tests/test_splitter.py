@@ -58,8 +58,8 @@ def main():
                      "Separated Stems - My Song/My Song Guitar Auto440.flac",
                      "Separated Stems - My Song/My Song Piano Auto440.flac",
                      "Separated Stems - My Song/My Song Other Auto440.flac"], names
-    assert splitter.project_rel("My Song") == "~Unknown Artist - My Song.nish"
-    assert splitter.project_rel("My Song", "Abba") == "~Abba - My Song.nish"
+    assert splitter.project_rel("My Song") == "~Unknown Artist - My Song.nishplayer"
+    assert splitter.project_rel("My Song", "Abba") == "~Abba - My Song.nishplayer"
     assert [r for _, r, _ in splitter.plan("My Song", o, ".opus", artist="Abba")][0] == "~Abba - My Song ORIGINAL.opus"
     assert splitter.model_for(o) == "htdemucs_6s"
     o2 = splitter.default_settings()
@@ -121,7 +121,7 @@ def main():
     peaks = [float(np.abs(engine.decode(p)).max()) for p in stems.iterdir()]
     assert max(peaks) <= 0.97, peaks
     assert [lbl for _, lbl in res["load"]] == ["Vocals", "Drums", "Bass", "Guitar", "Piano", "Other"]
-    assert res["project"] == folder / "~Artist - My Song.nish" and res["project"].exists()
+    assert res["project"] == folder / "~Artist - My Song.nishplayer" and res["project"].exists()
     import project
     st, missing = project.load(res["project"])
     assert not missing and [t["name"] for t in st["tracks"]] == ["Vocals", "Drums", "Bass", "Guitar", "Piano",
@@ -136,8 +136,8 @@ def main():
     res = splitter.run(str(src), "", o3, separator=sep)
     f = tmp / "out3" / "Unknown Artist" / "Some Video Title"     # no artist typed, none in the file
     assert sorted(p.name for p in f.iterdir()) == [
-        "Some Video Title KARAOKE.mp3", "~Unknown Artist - Some Video Title.nish"]
-    assert res["load"][0][1] == "Karaoke" and res["project"] == f / "~Unknown Artist - Some Video Title.nish"
+        "Some Video Title KARAOKE.mp3", "~Unknown Artist - Some Video Title.nishplayer"]
+    assert res["load"][0][1] == "Karaoke" and res["project"] == f / "~Unknown Artist - Some Video Title.nishplayer"
     # original only (a copy), no tuning -> the original is loaded
     o4 = splitter.default_settings()
     o4["out"] = {"original": True, "karaoke": False, "stems": False, "stems6": False}
@@ -145,7 +145,7 @@ def main():
     o4["out_root"] = str(tmp / "out4")
     res = splitter.run(str(src), "Plain", o4, separator=None)
     assert sorted(p.name for p in (tmp / "out4" / "Unknown Artist" / "Plain").iterdir()) == \
-        ["~Unknown Artist - Plain ORIGINAL.m4a", "~Unknown Artist - Plain.nish"]
+        ["~Unknown Artist - Plain ORIGINAL.m4a", "~Unknown Artist - Plain.nishplayer"]
     assert res["load"][0][1] == "Original"
     try:
         splitter.run(str(src), "None", dict(o4, out={k: False for k in o4["out"]}), separator=None)
@@ -159,7 +159,7 @@ def main():
     res = splitter.run(str(src), "Tuned", o5, separator=None)
     t5 = tmp / "out5" / "Unknown Artist" / "Tuned"
     assert sorted(p.name for p in t5.iterdir()) == [
-        "Tuned Auto440.flac", "~Unknown Artist - Tuned.nish"], sorted(t5.iterdir())
+        "Tuned Auto440.flac", "~Unknown Artist - Tuned.nishplayer"], sorted(t5.iterdir())
     assert res["load"][0][1] == "Original 440 Hz"
     ok("karaoke only (MP3, original not copied), original only, only the Auto440 version, nothing chosen refused")
 
@@ -174,11 +174,11 @@ def main():
     assert splitter.free_name(lib, "The Band", "Third") == "Third"
     again = splitter.run(str(src), "First", lib, artist="The Band")     # the dialog asks; the job never overwrites
     assert again["folder"] == tmp / "lib" / "The Band" / "First (2)" and again["name"] == "First (2)"
-    assert (again["folder"] / "~The Band - First (2).nish").exists()
+    assert (again["folder"] / "~The Band - First (2).nishplayer").exists()
     assert (again["folder"] / "~The Band - First (2) ORIGINAL.m4a").exists()
     # untouched:
     assert sorted(p.name for p in a["folder"].iterdir()) == [
-        "~The Band - First ORIGINAL.m4a", "~The Band - First.nish"]
+        "~The Band - First ORIGINAL.m4a", "~The Band - First.nishplayer"]
     assert splitter.free_name(lib, "The Band", "First") == "First (3)"
     assert splitter.artist_name("  ") == "Unknown Artist" and splitter.artist_name('AC/DC') == "ACDC"
     assert splitter.song_dir(lib, "", "X") == tmp / "lib" / "Unknown Artist" / "X"

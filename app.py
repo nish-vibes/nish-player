@@ -76,7 +76,7 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
         self._drag = None
         self._split_status = None
         self.last_dir = settings.desktop()    # Open… starts on the Desktop
-        self.project_path = None     # the open project (.nish), if any
+        self.project_path = None     # the open project (.nishplayer), if any
         self._saved_sig = None       # project state when last saved/opened
         self._restore = None         # settings waiting for tracks that are still loading
         self.recent_pop = None
@@ -262,7 +262,7 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             elif kind == "split_stage" and ev[1] is self.split_job:
                 ev[1].progress[ev[2]] = ev[3]
                 self._split_refresh()
-            elif kind == "open_paths":          # NiSH Player was started again (e.g. a .nish double-click)
+            elif kind == "open_paths":          # NiSH Player was started again (e.g. a .nishplayer double-click)
                 self.bring_to_front()
                 if ev[1]:
                     self.open_paths(ev[1])

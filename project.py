@@ -1,4 +1,6 @@
-"""NiSH Player projects (.nish): which files are loaded and how everything is set.
+"""NiSH Player projects (.nishplayer): which files are loaded and how everything is set.
+
+Older versions saved .nish: those still open, and saving one renames it to .nishplayer.
 
 A project is a small JSON file. It points to the audio files instead of copying them; paths are
 stored relative to the project file, so a song folder with its project can be moved or copied
@@ -10,7 +12,9 @@ from pathlib import Path
 
 import settings
 
-EXT = ".nish"
+EXT = ".nishplayer"
+OLD_EXTS = (".nish",)          # 2.1.x and older; opened as before, saved as .nishplayer
+EXTS = (EXT,) + OLD_EXTS
 FORMAT = 1
 RECENT_MAX = 15
 
@@ -22,9 +26,15 @@ def _rel(path, base):
         return None
 
 
+def is_project(path):
+    return str(path).lower().endswith(EXTS)
+
+
 def save(path, state):
-    """Write state (see App.project_state) to path. Returns the path written."""
+    """Write state (see App.project_state) to path. Returns the path written. An old .nish project
+    is written as .nishplayer next to it, and the old file is removed once the new one is safe."""
     path = Path(path)
+    old = path if path.suffix.lower() in OLD_EXTS else None
     if path.suffix.lower() != EXT:
         path = path.with_suffix(EXT)
     base = path.parent
@@ -40,6 +50,11 @@ def save(path, state):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
+    if old is not None and old.exists() and old.resolve() != path.resolve():
+        try:
+            old.unlink()
+        except OSError:
+            pass
     add_recent(path)
     return path
 
