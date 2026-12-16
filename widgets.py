@@ -235,7 +235,7 @@ def hover_hint(widget, text, delay=600):
             root.update_idletasks()
             x = widget.winfo_rootx() - root.winfo_rootx() + widget.winfo_width() / 2
             y = widget.winfo_rooty() - root.winfo_rooty() + widget.winfo_height() + 6
-            tip.place(x=x, y=y, anchor="n")
+            place_px(tip, x, y, anchor="n")
             tip.lift()
             _Hint.current = tip
         except tk.TclError:

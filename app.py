@@ -94,9 +94,12 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
         self.dnd = TkinterDnD is not None
 
         root.title(APP_NAME)
-        sh = root.winfo_screenheight()
-        root.geometry(f"1280x{max(700, min(1000, sh - 90))}+40+20")
-        root.minsize(980, 680)
+        # sizes here are before Windows display scaling (CustomTkinter multiplies them): at 150 % a
+        # 1000 px tall window was 1500 px, taller than the screen
+        ws = ctk.ScalingTracker.get_window_scaling(root)
+        sw, sh = root.winfo_screenwidth() / ws, root.winfo_screenheight() / ws
+        root.geometry(f"{int(min(1280, sw - 60))}x{int(max(560, min(1000, sh - 90)))}+20+10")
+        root.minsize(int(min(980, sw - 60)), int(min(680, sh - 90)))
         ico = engine.BASE_DIR / "assets" / "icon.ico"
         if sys.platform == "win32" and ico.exists():
             try:
@@ -299,10 +302,22 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
         r.update_idletasks()
         w = max(frame.winfo_reqwidth(), frame.winfo_width() if frame.winfo_ismapped() else 0)
         h = frame.winfo_reqheight()
-        x = max(12, min(x, r.winfo_width() - w - 12))
-        y = max(12, min(y, r.winfo_height() - h - 12))
-        frame.place(x=x, y=y)
+        sc = ctk.ScalingTracker.get_widget_scaling(r)
+        if h > r.winfo_height() - 24 and isinstance(frame, ctk.CTkFrame):     # a small window: shorter
+            frame.configure(height=int((r.winfo_height() - 24) / sc))
+            frame.pack_propagate(False)
+            h = r.winfo_height() - 24
+        def clamp(w, h):
+            return (max(12, min(x, r.winfo_width() - w - 12)), max(12, min(y, r.winfo_height() - h - 12)))
+        # CustomTkinter scales place() positions too (125 %, 150 % on Windows): hand it unscaled ones,
+        # or every popover lands 1.5 times too far right and down, outside the window
+        k = sc if isinstance(frame, ctk.CTkBaseClass) else 1.0
+        cx, cy = clamp(w, h)
+        frame.place(x=cx / k, y=cy / k)
         frame.lift()
+        r.update_idletasks()        # measured again once placed (the first measure can be too small)
+        cx, cy = clamp(frame.winfo_width(), frame.winfo_height())
+        frame.place(x=cx / k, y=cy / k)
 
     # ----- Split song -----
     def open_split(self):
@@ -476,6 +491,9 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
 
 def make_root():
     ctk.set_appearance_mode("dark")
+    if os.environ.get("NISH_SCALE"):       # tests: Windows display scaling (125 %, 150 %)
+        ctk.set_widget_scaling(float(os.environ["NISH_SCALE"]))
+        ctk.set_window_scaling(float(os.environ["NISH_SCALE"]))
     if TkinterDnD is not None:
         class Root(ctk.CTk, TkinterDnD.DnDWrapper):
             def __init__(self):

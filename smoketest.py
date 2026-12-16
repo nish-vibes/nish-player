@@ -88,6 +88,30 @@ def run(app, out_dir):
         except Exception as e:
             log(f"(screenshot {name} skipped: {e})")
 
+
+    def probe_heights(tag):
+        """Every lane is exactly the track height (times the display scaling), its controls fit, and
+        the waveform fills it; at every height from the smallest to the largest."""
+        import customtkinter as ctk
+        scale = ctk.ScalingTracker.get_widget_scaling(app.root)
+        h0 = app.track_h
+        bad = []
+        for h in (44, 52, 63, 64, 80, 92, 140, 200):
+            app.set_track_height(h)
+            yield 0.25
+            for ln in app.lanes:
+                want = round(h * scale)
+                fh, hh, ch = ln.frame.winfo_height(), ln.head.winfo_height(), ln.canvas.winfo_height()
+                low = max((c.winfo_y() + c.winfo_height() for c in ln.head.winfo_children()
+                           if c.winfo_ismapped()), default=0)
+                if abs(fh - want) > 3 or low > hh + 1 or ch < hh - 2:
+                    bad.append((h, ln.track.label, f"frame {fh} want {want}", f"head {hh}", f"wave {ch}",
+                                f"controls to {low}"))
+        log(f"{tag} heights x{scale}: {'all ok' if not bad else bad[:6]}")
+        app.set_track_height(h0, save=True)
+        yield 0.2
+        assert not bad, bad
+
     def steps():
         root = app.root
         log(f"window up, drag-and-drop: {app.dnd}, audio device: "
@@ -585,8 +609,10 @@ def run(app, out_dir):
 
         section("one height for every track: drag an edge, compact mode with V/A/M/S and the volume popover")
         assert app.track_h == 92 and app.lanes[0].head.cget("height") == 92
+        import customtkinter as ctk
+        _sc = ctk.ScalingTracker.get_widget_scaling(app.root)     # the mouse moves in screen pixels
         app.resize_start(lane, E(y_root=500))
-        app.resize_move(E(y_root=540))
+        app.resize_move(E(y_root=500 + round(40 * _sc)))
         yield 0.2
         assert app.track_h == 132 and all(l.head.cget("height") == 132 for l in app.lanes)
         assert app._resize_hint.winfo_ismapped() and "132 px" in app._resize_hint.cget("text")
@@ -829,6 +855,8 @@ def run(app, out_dir):
         log("ok: cog menu: Check for updates -> Download -> ready -> Close and update / latest version; "
             "amber notice after 5 failed YouTube extractions today")
 
+        section("track height: every height, in the dark theme")
+        yield from probe_heights("Dark")
         section("theme: dark by default, switched in the cog menu, remembered; window rebuilt in place")
         import theme
         assert theme.MODE == "dark" and settings.get("theme", "dark") == "dark"
@@ -911,15 +939,7 @@ def run(app, out_dir):
         assert lane0.vol.winfo_rootx() < lane0.canvas.winfo_rootx(), "volume left of the waveform"
         assert lane0.remove_btn.winfo_rootx() < lane0.canvas.winfo_rootx(), "× left of the waveform"
         # track height: the card is the track height, and it follows the setting
-        h0 = app.track_h
-        app.set_track_height(120)
-        yield 0.3
-        assert abs(lane0.frame.winfo_height() - 120) <= 2, lane0.frame.winfo_height()
-        app.set_track_height(50)
-        yield 0.3
-        assert abs(lane0.frame.winfo_height() - 50) <= 2 and lane0.compact, lane0.frame.winfo_height()
-        app.set_track_height(h0, save=True)
-        yield 0.3
+        yield from probe_heights("Lux")
         lane0.toggle_mute()
         yield 0.1
         assert lane0.caption.cget("text") == "Muted"
@@ -933,7 +953,8 @@ def run(app, out_dir):
         r = app.root
         for pop in (app.split_pop,):
             f = pop.frame
-            assert f.winfo_x() >= 0 and f.winfo_x() + f.winfo_width() <= r.winfo_width(), "inside (x)"
+            assert f.winfo_x() >= 0 and f.winfo_x() + f.winfo_width() <= r.winfo_width(), \
+                ("inside (x)", f.winfo_x(), f.winfo_width(), r.winfo_width())
             assert f.winfo_y() >= 0, "inside (y)"
         app.open_settings()
         yield 0.4

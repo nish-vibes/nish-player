@@ -155,7 +155,9 @@ class TracksMixin:
         if not self._resize:
             return
         y0, h0, lane = self._resize
-        self.set_track_height(h0 + (e.y_root - y0))
+        # the mouse moves in screen pixels; heights are before Windows display scaling
+        scale = ctk.ScalingTracker.get_widget_scaling(self.root)
+        self.set_track_height(h0 + (e.y_root - y0) / scale)
         self._show_resize_hint(lane)
 
     def resize_end(self):
@@ -179,7 +181,7 @@ class TracksMixin:
         edge = lane.frame if getattr(lane, "lux", False) else lane.line     # Lux: the card's bottom
         x = edge.winfo_rootx() - r.winfo_rootx() + HEAD_W / 2
         y = edge.winfo_rooty() - r.winfo_rooty() + (edge.winfo_height() if edge is lane.frame else 0) - 9
-        self._resize_hint.place(x=x, y=y, anchor="center")
+        place_px(self._resize_hint, x, y, anchor="center")
         self._resize_hint.lift()
 
     def toggle_vol_pop(self, lane):
@@ -337,7 +339,7 @@ class TracksMixin:
         box = self.lanes_box.master
         x = box.winfo_rootx() - self.root.winfo_rootx() + box.winfo_width() / 2
         y = box.winfo_rooty() - self.root.winfo_rooty() + box.winfo_height() - 14
-        t.place(x=x, y=y, anchor="s")
+        place_px(t, x, y, anchor="s")
         t.lift()
         self._undo_job = self.root.after(self.UNDO_MS, self._hide_undo)
 

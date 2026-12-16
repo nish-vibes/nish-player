@@ -224,6 +224,16 @@ def lux_numeral_family():
 LUX_WAVE = ("#faf8f6", "#4a4948")
 
 
+def place_px(widget, x, y, **kw):
+    """place() at screen pixels. CustomTkinter widgets scale place() positions by the Windows display
+    scaling (125 %, 150 %), which put hints, toasts and popovers in the wrong spot, even outside the
+    window: hand them unscaled positions. Plain Tk widgets take pixels as they are."""
+    if isinstance(widget, ctk.CTkBaseClass):
+        k = ctk.ScalingTracker.get_widget_scaling(widget)
+        x, y = x / k, y / k
+    widget.place(x=x, y=y, **kw)
+
+
 def lux_polish(top, radius=24):
     """Lux: give a popover or dialog the JAMM Lux shapes after it is built: round corners (24 on the
     popover, 16 on its boxes, 12 on fields), pill buttons, peach uppercase section labels, bigger title."""

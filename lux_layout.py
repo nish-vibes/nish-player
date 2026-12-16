@@ -342,8 +342,10 @@ class LuxLayoutMixin:
         p.grid(row=1, column=1, sticky="ns", padx=(24, 0), pady=(40, 0))
         p.grid_propagate(False)
         p.pack_propagate(False)
-        inner = ctk.CTkFrame(p, fg_color="transparent")
-        inner.pack(fill="both", expand=True, padx=24, pady=22)
+        # scrolls when the window is short (e.g. 1080p at 150 % display scaling)
+        inner = ctk.CTkScrollableFrame(p, fg_color="transparent", scrollbar_button_color=CARD,
+                                       scrollbar_button_hover_color=BORDER2)
+        inner.pack(fill="both", expand=True, padx=(16, 4), pady=14)
 
         def block(title, lo, hi, steps, value, command, big=40):
             top = ctk.CTkFrame(inner, fg_color="transparent")
@@ -389,7 +391,7 @@ class LuxLayoutMixin:
         self._style_fine()
 
         bottom = ctk.CTkFrame(inner, fg_color="transparent")
-        bottom.pack(side="bottom", fill="x")
+        bottom.pack(fill="x", pady=(24, 0))
         self.busy_lbl = ctk.CTkLabel(bottom, text="", font=font(12), text_color=ACCENT_SOFT, compound="left",
                                      anchor="w", justify="left", wraplength=288)
         self.busy_lbl.pack(fill="x")
