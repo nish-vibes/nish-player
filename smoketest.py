@@ -1322,15 +1322,21 @@ def run(app, out_dir):
         yield 0.3
         assert pop.setup.winfo_ismapped() and not pop.url_var.get(), "a new import starts empty"
         # space bar: a field in a closed popover, or a track name clicked away from, doesn't keep it
-        pop.artist_entry._entry.focus_set()
-        yield 0.1
+        for _ in range(20):                 # the window has to get the keyboard first
+            pop.artist_entry._entry.focus_force()
+            yield 0.05
+            if app._typing():
+                break
         assert app._typing()
         pop.close()
         yield 0.2
         assert not app._typing(), "closed popover kept the space bar"
         lane0 = app.lanes[0]
-        lane0.name._entry.focus_set()
-        yield 0.1
+        for _ in range(20):                 # the window has to get the keyboard first
+            lane0.name._entry.focus_force()
+            yield 0.05
+            if app._typing():
+                break
         assert app._typing()
 
         class _E:
