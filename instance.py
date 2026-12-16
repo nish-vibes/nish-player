@@ -1,11 +1,11 @@
-"""One NiSH Player at a time, and .nish files that open with a double-click.
+"""One NiSH Player at a time, and .nishplayer files that open with a double-click.
 
 * The running app listens on a local socket (127.0.0.1 only). Starting NiSH Player again – for
   example by double-clicking a project – hands the files to the running app and quits, so two
   players never play at once.
-* On Windows, the app registers .nish files for the current user (no admin rights): they open with
-  this NiSHPlayer.exe and get its icon. It re-registers on every start, so a moved app folder (or a
-  copy on a USB stick) always points to the right place.
+* On Windows, the app registers .nishplayer files (and old .nish projects) for the current user (no
+  admin rights): they open with this NiSHPlayer.exe and get its icon. It re-registers on every
+  start, so a moved app folder (or a copy on a USB stick) always points to the right place.
 """
 import json
 import socket
@@ -86,13 +86,15 @@ PROG_ID = "NiSHPlayer.Project"
 
 
 def register_file_type():
-    """Make .nish files open with this NiSHPlayer.exe (current user only, no admin)."""
+    """Make .nishplayer files (and old .nish projects) open with this NiSHPlayer.exe (current user only,
+    no admin)."""
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return False
     import winreg
     exe = str(Path(sys.executable).resolve())
     want = {
-        r"Software\Classes\.nish": {"": PROG_ID},
+        r"Software\Classes\.nishplayer": {"": PROG_ID},
+        r"Software\Classes\.nish": {"": PROG_ID},          # projects saved by 2.1.x and older
         rf"Software\Classes\{PROG_ID}": {"": "NiSH Player project"},
         rf"Software\Classes\{PROG_ID}\DefaultIcon": {"": f'"{exe}",0'},
         rf"Software\Classes\{PROG_ID}\shell\open\command": {"": f'"{exe}" "%1"'},
