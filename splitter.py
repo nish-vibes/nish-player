@@ -54,6 +54,7 @@ DEFAULTS = {
     "out": {"original": True, "karaoke": False, "stems": False, "stems6": True},
     "tune": {"original": True, "karaoke": True, "stems": True},
     "workspace": True,
+    "open_folder": False,       # open the song's folder when the import is done
     "source": "youtube",        # "youtube" (a link) or "file" (a file on this computer)
     "stems_last": "stems6",     # 4 or 6 stems, used when Stems is ticked again
     "show_files": False,        # the Split dialog's file list, folded away by default

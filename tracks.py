@@ -198,7 +198,14 @@ class TracksMixin:
                 pop.lane.refresh_v()
 
     def _click_anywhere(self, e):
-        """Close the volume popover when clicking outside it."""
+        """A click outside a text field takes the keyboard back to the window (a track name or link
+        field kept it, so the space bar stopped playing); and it closes the volume popover."""
+        try:
+            w = e.widget
+            if not isinstance(w, (tk.Entry, tk.Text)) and isinstance(self.root.focus_get(), tk.Entry):
+                self.root.focus_set()
+        except (KeyError, tk.TclError, AttributeError):
+            pass
         pop = self.vol_pop
         if pop is None or not pop.is_open():
             return
