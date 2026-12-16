@@ -93,9 +93,12 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
         self.dnd = TkinterDnD is not None
 
         root.title(APP_NAME)
-        sh = root.winfo_screenheight()
-        root.geometry(f"1280x{max(700, min(1000, sh - 90))}+40+20")
-        root.minsize(980, 680)
+        # sizes here are before Windows display scaling (CustomTkinter multiplies them): at 150 % a
+        # 1000 px tall window was 1500 px, taller than the screen
+        ws = ctk.ScalingTracker.get_window_scaling(root)
+        sw, sh = root.winfo_screenwidth() / ws, root.winfo_screenheight() / ws
+        root.geometry(f"{int(min(1280, sw - 60))}x{int(max(560, min(1000, sh - 90)))}+20+10")
+        root.minsize(int(min(980, sw - 60)), int(min(680, sh - 90)))
         ico = engine.BASE_DIR / "assets" / "icon.ico"
         if sys.platform == "win32" and ico.exists():
             try:
@@ -448,6 +451,9 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
 
 def make_root():
     ctk.set_appearance_mode("dark")
+    if os.environ.get("NISH_SCALE"):       # tests: Windows display scaling (125 %, 150 %)
+        ctk.set_widget_scaling(float(os.environ["NISH_SCALE"]))
+        ctk.set_window_scaling(float(os.environ["NISH_SCALE"]))
     if TkinterDnD is not None:
         class Root(ctk.CTk, TkinterDnD.DnDWrapper):
             def __init__(self):

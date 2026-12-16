@@ -84,7 +84,7 @@ class Lane:
         ctrl_reset(self.vol, 100, self.on_volume)
         self.vol.grid(row=0, column=2, sticky="ew", padx=(0, 6))
 
-        self.canvas = tk.Canvas(self.frame, height=h, bg=WAVE, highlightthickness=0, cursor="hand2")
+        self.canvas = tk.Canvas(self.frame, height=self._px(h), bg=WAVE, highlightthickness=0, cursor="hand2")
         self.canvas.grid(row=0, column=1, sticky="nsew")
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Button-1>", self._press)
@@ -176,9 +176,14 @@ class Lane:
             self.auto_btn.grid(row=2, column=6, padx=(0, 4), pady=(7, 0))
         self.refresh_volume_row()
 
+    def _px(self, v):
+        """Screen pixels for v: Windows display scaling (125 %, 150 %) grows the controls, so the
+        waveform (a plain Tk canvas, not scaled by itself) has to grow with them."""
+        return round(self.head._apply_widget_scaling(v))
+
     def set_height(self, h):
         self.head.configure(height=h)
-        self.canvas.configure(height=h)
+        self.canvas.configure(height=self._px(h))
         self.layout()
 
     # --- resize from the bottom edge ---
@@ -593,8 +598,7 @@ class VolumePopover:
         r.update_idletasks()
         x = a.winfo_rootx() - r.winfo_rootx() + a.winfo_width() / 2 - self.W / 2 + 40
         y = a.winfo_rooty() - r.winfo_rooty() + a.winfo_height() + 6
-        self.frame.place(x=max(12, min(x, r.winfo_width() - self.W - 12)), y=y)
-        self.frame.lift()
+        fit_popover(self.frame, r, x, y)
 
     def is_open(self):
         return bool(self.frame.winfo_exists() and self.frame.winfo_ismapped())

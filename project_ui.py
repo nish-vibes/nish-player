@@ -71,8 +71,7 @@ class RecentMenu:
         r.update_idletasks()
         x = self.anchor.winfo_rootx() - r.winfo_rootx()
         y = self.anchor.winfo_rooty() - r.winfo_rooty() + self.anchor.winfo_height() + 8
-        self.frame.place(x=max(12, min(x, r.winfo_width() - self.W - 12)), y=y)
-        self.frame.lift()
+        fit_popover(self.frame, r, x, y)
 
     def is_open(self):
         return bool(self.frame.winfo_exists() and self.frame.winfo_ismapped())

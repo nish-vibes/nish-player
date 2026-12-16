@@ -88,6 +88,30 @@ def run(app, out_dir):
         except Exception as e:
             log(f"(screenshot {name} skipped: {e})")
 
+
+    def probe_heights(tag):
+        """Every lane is exactly the track height (times the display scaling), its controls fit, and
+        the waveform fills it; at every height from the smallest to the largest."""
+        import customtkinter as ctk
+        scale = ctk.ScalingTracker.get_widget_scaling(app.root)
+        h0 = app.track_h
+        bad = []
+        for h in (44, 52, 63, 64, 80, 92, 140, 200):
+            app.set_track_height(h)
+            yield 0.25
+            for ln in app.lanes:
+                want = round(h * scale)
+                fh, hh, ch = ln.frame.winfo_height(), ln.head.winfo_height(), ln.canvas.winfo_height()
+                low = max((c.winfo_y() + c.winfo_height() for c in ln.head.winfo_children()
+                           if c.winfo_ismapped()), default=0)
+                if abs(fh - want) > 3 or low > hh + 1 or ch < hh - 2:
+                    bad.append((h, ln.track.label, f"frame {fh} want {want}", f"head {hh}", f"wave {ch}",
+                                f"controls to {low}"))
+        log(f"{tag} heights x{scale}: {'all ok' if not bad else bad[:6]}")
+        app.set_track_height(h0, save=True)
+        yield 0.2
+        assert not bad, bad
+
     def steps():
         root = app.root
         log(f"window up, drag-and-drop: {app.dnd}, audio device: "
@@ -585,8 +609,10 @@ def run(app, out_dir):
 
         section("one height for every track: drag an edge, compact mode with V/A/M/S and the volume popover")
         assert app.track_h == 92 and app.lanes[0].head.cget("height") == 92
+        import customtkinter as ctk
+        _sc = ctk.ScalingTracker.get_widget_scaling(app.root)     # the mouse moves in screen pixels
         app.resize_start(lane, E(y_root=500))
-        app.resize_move(E(y_root=540))
+        app.resize_move(E(y_root=500 + round(40 * _sc)))
         yield 0.2
         assert app.track_h == 132 and all(l.head.cget("height") == 132 for l in app.lanes)
         assert app._resize_hint.winfo_ismapped() and "132 px" in app._resize_hint.cget("text")
@@ -829,6 +855,17 @@ def run(app, out_dir):
         log("ok: cog menu: Check for updates -> Download -> ready -> Close and update / latest version; "
             "amber notice after 5 failed YouTube extractions today")
 
+        section("track height: every height, in the dark theme")
+        yield from probe_heights("Dark")
+        # popovers stay inside the window
+        for opener, get in ((app.open_split, lambda: app.split_pop), (app.open_settings, lambda: app.settings_pop)):
+            opener()
+            yield 0.4
+            f, r = get().frame, app.root
+            assert 0 <= f.winfo_x() and f.winfo_x() + f.winfo_width() <= r.winfo_width(), \
+                ("inside (x)", f.winfo_x(), f.winfo_width(), r.winfo_width())
+            get().close()
+            yield 0.2
         section("theme: dark by default, switched in the cog menu, remembered; window rebuilt in place")
         import theme
         assert theme.MODE == "dark" and settings.get("theme", "dark") == "dark"
@@ -1183,15 +1220,21 @@ def run(app, out_dir):
         yield 0.3
         assert pop.setup.winfo_ismapped() and not pop.url_var.get(), "a new import starts empty"
         # space bar: a field in a closed popover, or a track name clicked away from, doesn't keep it
-        pop.artist_entry._entry.focus_set()
-        yield 0.1
+        for _ in range(20):                 # the window has to get the keyboard first
+            pop.artist_entry._entry.focus_force()
+            yield 0.05
+            if app._typing():
+                break
         assert app._typing()
         pop.close()
         yield 0.2
         assert not app._typing(), "closed popover kept the space bar"
         lane0 = app.lanes[0]
-        lane0.name._entry.focus_set()
-        yield 0.1
+        for _ in range(20):                 # the window has to get the keyboard first
+            lane0.name._entry.focus_force()
+            yield 0.05
+            if app._typing():
+                break
         assert app._typing()
 
         class _E:
