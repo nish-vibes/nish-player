@@ -20,6 +20,18 @@ STEP_TEXT = {"download": "Download the audio", "split": "Split with AI", "tune":
              "save": "Save in the song folder", "load": "Open in the player"}
 
 
+def open_in_folder(result):
+    """Show an import's song folder, with its project (or the original) selected."""
+    target = result.get("project") or result["files"].get("original") or result["folder"]
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", "/select,", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(Path(target).parent)])
+    except Exception:
+        traceback.print_exc()
+
+
 def fmt_dur(sec):
     if not sec:
         return ""
@@ -287,11 +299,15 @@ class SplitPopover:
         ctk.CTkFrame(foot, fg_color=SEPARATOR, height=1, corner_radius=0).pack(fill="x", pady=(0, 12))
         row = ctk.CTkFrame(foot, fg_color="transparent")
         row.pack(fill="x")
+        when = ctk.CTkFrame(row, fg_color="transparent")
+        when.pack(side="left")
         self.ws_var = tk.BooleanVar(value=self.s["workspace"])
-        ctk.CTkSwitch(row, text="Open in player when done", variable=self.ws_var, font=font(13), text_color=TEXT2,
-                      progress_color=ACCENT, button_color=SWITCH_KNOB, button_hover_color=SWITCH_KNOB,
-                      fg_color=SWITCH_OFF, switch_width=36, switch_height=20,
-                      command=self.save).pack(side="left")
+        self.folder_var = tk.BooleanVar(value=self.s.get("open_folder", False))
+        for text, var in (("Open in player when done", self.ws_var), ("Open folder when done", self.folder_var)):
+            ctk.CTkSwitch(when, text=text, variable=var, font=font(13), text_color=TEXT2,
+                          progress_color=ACCENT, button_color=SWITCH_KNOB, button_hover_color=SWITCH_KNOB,
+                          fg_color=SWITCH_OFF, switch_width=36, switch_height=20,
+                          command=self.save).pack(anchor="w", pady=2)
         self.go = ToolButton(row, "Split song", self.start, primary=True, height=40, width=120)
         self.go.pack(side="right")
         ToolButton(row, "Cancel", self.close, height=40, width=84).pack(side="right", padx=8)
@@ -365,6 +381,7 @@ class SplitPopover:
     def opts(self):
         o = dict(self.s)
         o["workspace"] = self.ws_var.get()
+        o["open_folder"] = self.folder_var.get()
         return o
 
     def current_name(self):
@@ -753,17 +770,8 @@ class SplitPopover:
 
     def show_folder(self):
         job = self.app.split_job
-        if not job or not job.result:
-            return
-        r = job.result
-        target = r["project"] or r["files"].get("original") or r["folder"]
-        try:
-            if sys.platform == "win32":
-                subprocess.Popen(["explorer", "/select,", str(target)])
-            else:
-                subprocess.Popen(["xdg-open", str(Path(target).parent)])
-        except Exception:
-            traceback.print_exc()
+        if job and job.result:
+            open_in_folder(job.result)
 
     # ----- start -----
     def start(self):

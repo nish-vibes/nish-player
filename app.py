@@ -161,8 +161,13 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
         self._update_positions()
 
     def _typing(self):
-        w = self.root.focus_get()
-        return isinstance(w, tk.Entry)
+        """True while a text field that can be seen has the keyboard (a hidden one, e.g. in a closed
+        popover, doesn't count: it kept the space bar from playing)."""
+        try:
+            w = self.root.focus_get()
+            return isinstance(w, tk.Entry) and bool(w.winfo_viewable())
+        except (KeyError, tk.TclError):
+            return False
 
     def _on_space(self, e):
         if self._typing():
@@ -286,7 +291,11 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             self.split_pop.close()
             return
         else:
-            self.split_pop.show("work" if self.split_job else "setup")
+            job = self.split_job
+            if job and not job.running and job.result:     # the last import is done: start a new one
+                self.split_pop.add_another()
+            else:
+                self.split_pop.show("work" if job else "setup")
             self.split_pop.place()
         self.split_pop.url.focus_set()
         self.root.bind("<Escape>",
@@ -311,6 +320,14 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             self.add_files([p for p, _ in result["load"]], names={str(p): lbl for p, lbl in result["load"]})
         if result:
             self._split_done_until = self.root.winfo_toplevel().tk.call("clock", "milliseconds") + 5000
+            # done: the sheet closes by itself (the header button shows it's done for a few seconds)
+            n = len(result["files"])
+            self.flash(f"Imported {Path(str(result['folder'])).name}: {n} file{'s' if n != 1 else ''} saved")
+            if job.opts.get("open_folder"):
+                import split_ui
+                split_ui.open_in_folder(result)
+            if self.split_pop and self.split_pop.is_open():
+                self.split_pop.close()
         self._split_refresh()
 
     def _split_button_tick(self):

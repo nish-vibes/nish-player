@@ -1104,6 +1104,11 @@ def run(app, out_dir):
         assert not pop.exists_box.winfo_ismapped()
         pop.body._parent_canvas.yview_moveto(1.0)   # scrolled down to reach the Download button
         yield 0.2
+        import split_ui as _sui                      # "Open folder when done": record instead of opening
+        opened, real_oif = [], _sui.open_in_folder
+        _sui.open_in_folder = lambda r: opened.append(r["folder"])
+        pop.folder_var.set(True)
+        pop.save()
         pop.go.invoke()
         yield 0.3
         job = app.split_job
@@ -1132,6 +1137,13 @@ def run(app, out_dir):
             assert time.time() - t0 < 1200, "YouTube job timed out"
             yield 0.5
         assert not job.error, job.error
+        yield 0.3
+        assert not pop.is_open(), "the import sheet closes when the import is done"
+        assert opened == [job.result["folder"]], opened
+        _sui.open_in_folder = real_oif
+        pop.folder_var.set(False)
+        pop.save()
+        log("ok: done: the sheet closed by itself and the song's folder was opened (Open folder when done)")
         folder = out / "yt" / "Smoke Band" / "Smoke Song"
         made = sorted(str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*.*"))
         log(f"ok: split took {time.time() - t0:.0f}s, wrote {made}; {job.result['tuning']}")
@@ -1167,6 +1179,32 @@ def run(app, out_dir):
             assert time.time() - t0 < 10, "button did not go back to normal"
             yield 0.3
         log("ok: header button shows Done, then returns to normal")
+        app.open_split()
+        yield 0.3
+        assert pop.setup.winfo_ismapped() and not pop.url_var.get(), "a new import starts empty"
+        # space bar: a field in a closed popover, or a track name clicked away from, doesn't keep it
+        pop.artist_entry._entry.focus_set()
+        yield 0.1
+        assert app._typing()
+        pop.close()
+        yield 0.2
+        assert not app._typing(), "closed popover kept the space bar"
+        lane0 = app.lanes[0]
+        lane0.name._entry.focus_set()
+        yield 0.1
+        assert app._typing()
+
+        class _E:
+            widget = lane0.canvas
+        app._click_anywhere(_E())
+        yield 0.1
+        assert not app._typing(), "a click on the waveform gives the space bar back"
+        playing0 = app.player.playing
+        app.root.event_generate("<space>")
+        yield 0.2
+        if app.player.stream is not None:
+            assert app.player.playing != playing0, "space plays"
+        log("ok: space bar plays after typing in a field and clicking elsewhere, or closing a popover")
         pop.cancel_or_back()
         app.clear_all()
         yield 0.2
