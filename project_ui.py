@@ -174,6 +174,9 @@ class ProjectMixin:
     def open_project(self, path):
         if not self.confirm_discard():
             return
+        self._load_project(path)
+
+    def _load_project(self, path):
         try:
             state, missing = project.load(path)
         except Exception as e:

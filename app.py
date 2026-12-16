@@ -349,13 +349,14 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
         if error and error != "Cancelled." and splitter_is_url(job.source) \
                 and job.progress.get("download", 0) < 1:
             self.note_yt_failure()          # YouTube extraction failed (not the split)
-        if result and job.opts["workspace"]:
+        if result and job.opts.get("workspace", True):
             job.progress["load"] = 1.0
-            if result.get("project") and not self.lanes and not self.loading:
-                # an empty workspace becomes the new project (so Ctrl+S saves into it)
-                self.project_path = None
-                self._restore = {"tracks": {}, "loop": {}, "path": str(result["project"])}
-            self.add_files([p for p, _ in result["load"]], names={str(p): lbl for p, lbl in result["load"]})
+            into = job.opts.get("into", "add")
+            if result.get("project") and not self.loading and (into == "replace" or not self.lanes):
+                # an empty (or emptied) workspace becomes the song's project, Auto 440 as on the sheet
+                self._load_project(result["project"])
+            else:
+                self.add_files([p for p, _ in result["load"]], names={str(p): lbl for p, lbl in result["load"]})
         if result:
             self._split_done_until = self.root.winfo_toplevel().tk.call("clock", "milliseconds") + 5000
             # done: the sheet closes by itself (the header button shows it's done for a few seconds)

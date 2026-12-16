@@ -1165,7 +1165,6 @@ def run(app, out_dir):
         pop.s.update(out_root=str(out / "yt"))
         pop.s["out"] = {"original": True, "karaoke": True, "stems": True, "stems6": False}
         pop.s["tune"] = {"original": True, "karaoke": True, "stems": True}
-        pop.ws_var.set(True)
         pop.refresh_setup()
         yield 0.2
         click("toggle", "stems6")                   # 6 Stems replaces 4 Stems
@@ -1246,7 +1245,7 @@ def run(app, out_dir):
         import split_ui as _sui                      # "Open folder when done": record instead of opening
         opened, real_oif = [], _sui.open_in_folder
         _sui.open_in_folder = lambda r: opened.append(r["folder"])
-        pop.folder_var.set(True)
+        pop.open_folder_var.set(True)
         pop.save()
         pop.go.invoke()
         yield 0.3
@@ -1280,7 +1279,7 @@ def run(app, out_dir):
         assert not pop.is_open(), "the import sheet closes when the import is done"
         assert opened == [job.result["folder"]], opened
         _sui.open_in_folder = real_oif
-        pop.folder_var.set(False)
+        pop.open_folder_var.set(False)
         pop.save()
         log("ok: done: the sheet closed by itself and the song's folder was opened (Open folder when done)")
         folder = out / "yt" / "Smoke Band" / "Smoke Song"
@@ -1321,6 +1320,41 @@ def run(app, out_dir):
         app.open_split()
         yield 0.3
         assert pop.setup.winfo_ismapped() and not pop.url_var.get(), "a new import starts empty"
+        # tracks are open: Replace / Add / Download only / Cancel; no stems or karaoke: the original,
+        # with the player's Auto 440 as on the sheet
+        assert len(app.lanes) == 6 and not app.is_dirty()
+        pop.set_source("file")
+        pop.set_file(str(song))
+        pop.artist_var.set("Smoke Band")
+        pop.name_var.set("Smoke Song B")
+        pop.s["out"] = {"original": False, "karaoke": False, "stems": False, "stems6": False}
+        pop.s["tune"] = {"original": True, "karaoke": False, "stems": False}
+        pop.refresh_setup()
+        yield 0.2
+        pop.go.invoke()
+        yield 0.4
+        assert app.alert_win is not None and app.alert_win.winfo_exists() and app.split_job is None, \
+            "asked before importing over open tracks"
+        assert set(app.choice_buttons) == {"replace", "add", "download", None}
+        app.choice_buttons[None].invoke()            # Cancel: nothing starts
+        yield 0.3
+        assert app.split_job is None and len(app.lanes) == 6
+        pop.go.invoke()
+        yield 0.4
+        app.choice_buttons["replace"].invoke()
+        yield 0.3
+        job = app.split_job
+        t0 = time.time()
+        while job.running or app.loading or len(app.lanes) != 1:
+            assert time.time() - t0 < 120, ("replace import", job.running, len(app.lanes))
+            yield 0.3
+        yield 0.5
+        assert [l.track.label for l in app.lanes] == ["Original"], [l.track.label for l in app.lanes]
+        assert app.auto and app.auto_var.get(), "Auto 440 follows the sheet's choice"
+        assert Path(app.project_path).name == "~Smoke Band - Smoke Song B.nishplayer", app.project_path
+        log("ok: tracks open: asked (Replace/Add/Download only/Cancel); Replace loaded the original with Auto 440 on")
+        app.open_split()
+        yield 0.3
         # space bar: a field in a closed popover, or a track name clicked away from, doesn't keep it
         for _ in range(20):                 # the window has to get the keyboard first
             pop.artist_entry._entry.focus_force()
