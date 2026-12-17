@@ -98,6 +98,7 @@ class ProjectMixin:
             "loop": {"on": self.player.loop, "start": r and round(r[0] / engine.SR, 3),
                      "end": r and round(r[1] / engine.SR, 3), "fade": self.player.loop_fade},
             "master": round(self.fader.pos, 4),
+            **({"sections": self.sections} if getattr(self, "sections", None) else {}),
         }
 
     def is_dirty(self):
@@ -198,6 +199,7 @@ class ProjectMixin:
         self._style_fine()
         if state.get("master") is not None:
             self.fader.set_pos(state["master"])
+        self.sections = [dict(x) for x in state.get("sections") or [] if isinstance(x, dict)]   # from Notbanken
         loop = state.get("loop") or {}
         fade = float(loop.get("fade", engine.LOOP_FADE))
         self.fade_slider.set(fade)

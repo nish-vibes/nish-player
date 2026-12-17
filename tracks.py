@@ -384,6 +384,7 @@ class TracksMixin:
             lane.destroy()
         self.lanes = []
         self.auto_result = None
+        self.sections = []          # they belong to the song that was open
         self.refresh_all()
         self._style_fine()
 
@@ -459,6 +460,21 @@ class TracksMixin:
             busy += [(x0 - 4, x0 + 4), (x1 - 4, x1 + 4)]       # the loop's edges
         else:
             busy = []
+        # song sections (Verse, Chorus ... from Notbanken): names along the top, click one to loop it
+        self._section_hits = []
+        secs = self._sections()
+        last_end = -1e9
+        for i, sec in enumerate(secs):
+            x = self._src_to_x(sec["t"] * engine.SR)
+            c.create_line(x, 2, x, 29, fill=BORDER2)
+            name = str(sec.get("label", ""))
+            nw = c.tk.call("font", "measure", (MONO, 8), name)
+            nxt = self._src_to_x(secs[i + 1]["t"] * engine.SR) if i + 1 < len(secs) else 8 + span
+            if x + 3 > last_end and x + 3 + nw < nxt - 2:
+                c.create_text(x + 3, 8, text=name, anchor="w", fill=MUTED, font=(MONO, 8))
+                last_end = x + 3 + nw + 6
+            self._section_hits.append((x, nxt, i))
+        time_y = 20 if secs else 14
         step = next((s for s in (5, 10, 15, 20, 30, 60, 120, 300) if dur / s <= 9), 600)
         t = 0
         while t <= dur:
@@ -468,15 +484,50 @@ class TracksMixin:
             tw = c.tk.call("font", "measure", (MONO, 9), txt)
             # a time mark is left out where it would run into the loop's label or edges
             if not any(x + 3 < b1 and x + 3 + tw > b0 for b0, b1 in busy):
-                c.create_text(x + 3, 14, text=txt, anchor="w", fill=MUTED, font=(MONO, 9))
+                c.create_text(x + 3, time_y, text=txt, anchor="w", fill=MUTED, font=(MONO, 9))
             t += step
         self._ruler_len = self._ruler_key()
+
+    def _sections(self):
+        """The project's sections that start inside the song, in time order."""
+        dur = self.player.source_length() / engine.SR
+        out = []
+        for s in getattr(self, "sections", None) or []:
+            try:
+                t = float(s["t"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if 0 <= t < dur:
+                out.append({**s, "t": t})
+        return sorted(out, key=lambda s: s["t"])
+
+    def _section_at(self, x, y):
+        """The section whose name strip (the top of the ruler) is under the mouse, or None."""
+        if y > 13 or self._ruler_hit(x) in ("a", "b"):
+            return None
+        for x0, x1, i in getattr(self, "_section_hits", []):
+            if x0 <= x < x1:
+                return i
+        return None
+
+    def loop_section(self, i):
+        """Loop section i, from its start to where the next one starts (or the end)."""
+        secs = self._sections()
+        if not 0 <= i < len(secs):
+            return
+        start = secs[i]["t"] * engine.SR
+        end = secs[i + 1]["t"] * engine.SR if i + 1 < len(secs) else self.player.source_length()
+        self.player.set_region(start, end)
+        if not self.player.loop:
+            self.toggle_loop()
+        self.refresh_region()
+        self.seek(start / max(1, self.player.source_length()))
 
     def _ruler_key(self):
         """What the ruler depends on; it is redrawn when this changes (also the waveform width, which
         is only known once the first lane has been laid out)."""
         p = self.player
-        return p.length(), p.region, p.loop, p.loop_fade, self._ruler_span()
+        return p.length(), p.region, p.loop, p.loop_fade, self._ruler_span(), len(getattr(self, "sections", None) or [])
 
     def refresh_region(self):
         self.draw_ruler()
@@ -497,6 +548,9 @@ class TracksMixin:
         return None
 
     def _ruler_hover(self, e):
+        if self._section_at(e.x, e.y) is not None:
+            self.ruler.configure(cursor="hand2")
+            return
         hit = self._ruler_hit(e.x)
         self.ruler.configure(cursor={"a": "sb_h_double_arrow", "b": "sb_h_double_arrow", "move": "fleur"
                                      }.get(hit, "xterm"))
@@ -504,7 +558,8 @@ class TracksMixin:
     def _ruler_press(self, e):
         if not self.lanes:
             return
-        self._rdrag = {"x": e.x, "hit": self._ruler_hit(e.x), "region": self.player.region, "moved": False}
+        self._rdrag = {"x": e.x, "hit": self._ruler_hit(e.x), "region": self.player.region, "moved": False,
+                       "section": self._section_at(e.x, e.y)}
 
     def _ruler_drag(self, e):
         d = self._rdrag
@@ -532,7 +587,10 @@ class TracksMixin:
         if not d:
             return
         if not d["moved"]:
-            self.seek(self._x_to_src(e.x) / max(1, self.player.source_length()))
+            if d.get("section") is not None:
+                self.loop_section(d["section"])
+            else:
+                self.seek(self._x_to_src(e.x) / max(1, self.player.source_length()))
 
     def _ruler_double(self, e):
         """Double-click inside the loop area (or on its edges) removes it."""
