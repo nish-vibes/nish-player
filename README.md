@@ -183,4 +183,7 @@ updates `theme.py` (`tests/test_colors.py` fails if they don't match).
 
 Track names, settings, Split settings and the log file are stored in `%LOCALAPPDATA%\NiSH Player`.
 
+Other apps can run Split song without the window: `NiSHPlayer.exe --split-job <folder>\job.json`
+(Notbanken does this; the job and its progress file are described in `headless.py`).
+
 Key and BPM data: [GetSongBPM](https://getsongbpm.com)

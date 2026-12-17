@@ -429,9 +429,11 @@ def demucs_separate(audio, model_name, on_progress, check_cancel):
 SEPARATOR = None  # tests can swap in a stand-in for the AI
 
 
-def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: None, separator=None, artist=""):
+def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: None, separator=None, artist="",
+        into=None):
     """source: YouTube link or a local file. name: '' = use the video title / file name.
     artist: '' = the artist YouTube or the file's tags give, else Unknown Artist.
+    into: write into this song folder (made by another app, e.g. Notbanken) instead of a new one.
 
     stage(key, frac) reports progress for 'download', 'split', 'tune', 'save'.
     Returns {"folder", "files": {key: path}, "load": [(path, label)], "tuning": text, "name", "project"}."""
@@ -451,8 +453,11 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
             name = sanitize(name or Path(source).stem)
             if not (artist or "").strip():
                 artist = engine.probe_tags(source).get("artist", "")
-            name = free_name(opts, artist, name)    # never into an existing song folder (the dialog asks first)
-            folder = root / artist_name(artist) / name
+            if into:
+                folder = Path(into)
+            else:
+                name = free_name(opts, artist, name)    # never into an existing song folder (the dialog asks first)
+                folder = root / artist_name(artist) / name
             folder.mkdir(parents=True, exist_ok=True)
             src = Path(source)
             if out["original"]:
@@ -468,8 +473,11 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
                 name = name or info["title"]
                 artist = artist if (artist or "").strip() else info.get("artist", "")
             name = sanitize(name)
-            name = free_name(opts, artist, name)    # never into an existing song folder (the dialog asks first)
-            folder = root / artist_name(artist) / name
+            if into:
+                folder = Path(into)
+            else:
+                name = free_name(opts, artist, name)    # never into an existing song folder (the dialog asks first)
+                folder = root / artist_name(artist) / name
             folder.mkdir(parents=True, exist_ok=True)
             orig = download(source, folder, _n(top_name(artist, name), sfx["original"]), lambda p: stage("download", p),
                             check_cancel, work=work)

@@ -196,6 +196,38 @@ def main():
     assert ca({"uploader": "Some Channel"}) == "Some Channel"
     ok("library: artist folders shared, existing song folder -> (2), artist from tags/YouTube/Unknown Artist")
 
+    # another app (Notbanken) made the song folder: the job writes into it, under the Player's own names
+    made = tmp / "nb" / "The Band" / "Fourth"
+    made.mkdir(parents=True)
+    (made / "Fourth.nish").write_text("{}", encoding="utf-8")
+    r = splitter.run(str(src), "Fourth", lib, artist="The Band", into=str(made))
+    assert r["folder"] == made and r["name"] == "Fourth", (r["folder"], r["name"])
+    assert sorted(p.name for p in made.iterdir()) == [
+        "Fourth.nish", "~The Band - Fourth ORIGINAL.m4a", "~The Band - Fourth.nishplayer"], sorted(made.iterdir())
+    ok("into: writes into a song folder another app made, no (2)")
+
+    # headless: NiSHPlayer.exe --split-job job.json reports in events.ndjson; a cancel file stops it
+    import json
+    import headless
+    job = tmp / "job" / "job.json"
+    job.parent.mkdir()
+    hd = tmp / "nb" / "The Band" / "Fifth"
+    hd.mkdir(parents=True)
+    job.write_text(json.dumps({"source": str(src), "artist": "The Band", "name": "Fifth", "folder": str(hd),
+                               "outputs": []}), encoding="utf-8")
+    assert headless.main(job) == 0
+    events = job.parent / "events.ndjson"
+    ev = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
+    assert ev[0]["type"] == "start" and ev[-1]["type"] == "done" and Path(ev[-1]["folder"]) == hd, ev[-1]
+    assert any(e["type"] == "progress" and e["stage"] == "download" for e in ev), ev
+    assert (hd / "~The Band - Fifth ORIGINAL.m4a").exists()
+    (job.parent / "cancel").write_text("", encoding="utf-8")
+    events.unlink()
+    assert headless.main(job) == 2
+    assert json.loads(events.read_text(encoding="utf-8").splitlines()[-1])["type"] == "cancelled"
+    assert headless.main(tmp / "job" / "missing.json") == 1
+    ok("headless split job: events, done, cancel, a bad job")
+
     # cancel
     def cancel():
         raise splitter.Cancelled()

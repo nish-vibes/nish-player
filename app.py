@@ -521,6 +521,9 @@ def main(argv):
     if len(args) >= 3 and args[0] == "--yt-selftest":
         import smoketest
         sys.exit(smoketest.yt_selftest(args[1], args[2]))
+    if len(args) >= 2 and args[0] == "--split-job":            # another app (Notbanken) asks for a split
+        import headless
+        sys.exit(headless.main(args[1]))
     if len(args) >= 2 and args[0] == "--gui-smoketest":
         app = run_gui(smoketest_dir=args[1])
         sys.exit(getattr(app, "smoketest_exit", 1))
