@@ -182,3 +182,5 @@ updates `theme.py` (`tests/test_colors.py` fails if they don't match).
 (one running app), `theme.py` (colours, fonts, icons), `smoketest.py` (the click-through test).
 
 Track names, settings, Split settings and the log file are stored in `%LOCALAPPDATA%\NiSH Player`.
+
+Key and BPM data: [GetSongBPM](https://getsongbpm.com)
