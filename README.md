@@ -71,6 +71,15 @@ click **More info → Run anyway**.
   if you made stems, otherwise the karaoke file, otherwise the (tuned) original. The AI models
   (Demucs) come with the app, so splitting works on the first try, even offline.
 
+  **Overnight** (Beta) splits into 12 stems with [Meta's DeFormer](https://github.com/facebookresearch/DeFormer):
+  vocals, drums, bass, piano, acoustic guitar, electric guitar, keyboards, strings, brass & woodwinds, pitched
+  percussion, sitar and sound effects. It is slow: about 5 hours for a song of 4 minutes on an RTX 2050. It needs
+  an NVIDIA graphics card with 4 GB of memory, and its engine is a separate download of about 4 GB that only
+  starts when you say so, after a warning (it is not part of the app or its updates). Leave the PC on and plugged
+  in; a split that is stopped can go on where it was. Stems that are nearly silent are saved but not opened in the
+  player. Karaoke is then the song without the vocals stem. DeFormer is for non-commercial use only
+  (CC BY-NC 4.0).
+
 - **Projects**: **Save project** (Ctrl+S; Ctrl+Shift+S saves a copy under a new name) writes a small
   `.nishplayer` file with the tracks, their names, order, volume, mute and solo, speed, pitch, fine-tune,
   Auto 440, volume automation, the loop area and the master fader. The audio isn't copied: the

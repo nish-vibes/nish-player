@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import tkinter as tk
 from pathlib import Path
@@ -12,6 +13,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 import engine
+import overnight
 import splitter
 from widgets import EntryHint
 from theme import *  # noqa: F401,F403  (colours follow the light/dark theme)
@@ -39,6 +41,44 @@ def fmt_dur(sec):
     return f"{sec // 60}:{sec % 60:02d}"
 
 
+def fmt_left(sec):
+    """'3 h 10 min left', '25 min left'"""
+    m = max(1, round(sec / 60))
+    return f"{m // 60} h {m % 60:02d} min left" if m >= 60 else f"{m} min left"
+
+
+class OvernightSetup:
+    """Downloads the Overnight engine in the background (the sheet may be closed meanwhile)."""
+
+    def __init__(self):
+        self.step, self.frac, self.error, self.done, self.cancelled = "download", 0.0, None, False, False
+        self.running = True
+        self.t0 = self.frac0 = None
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _progress(self, step, frac):
+        if step == "download" and self.t0 is None and frac > 0:
+            self.t0, self.frac0 = time.monotonic(), frac
+        self.step, self.frac = step, frac
+
+    def left(self):
+        """Seconds of downloading left, once there is something to go by."""
+        if self.step != "download" or self.t0 is None or self.frac - self.frac0 < 0.003:
+            return None
+        return (time.monotonic() - self.t0) * (1 - self.frac) / (self.frac - self.frac0)
+
+    def _work(self):
+        try:
+            overnight.install(self._progress, lambda: self.cancelled)
+            self.done = True
+        except overnight.Cancelled:
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            self.error = str(e) or type(e).__name__
+        self.running = False
+
+
 def local_or_known(info, source):
     """Is the artist known before the job starts (a file, or a link that has been looked up)?"""
     return source == "file" or bool(info and not info.get("error") and not info.get("loading"))
@@ -47,17 +87,20 @@ def local_or_known(info, source):
 class SplitJob:
     """Runs one download/split in the background; reports through the app's event queue."""
 
-    def __init__(self, app, source, name, opts, artist=""):
+    def __init__(self, app, source, name, opts, artist="", into=None):
         self.app, self.source, self.name, self.opts, self.artist = app, source, name, opts, artist
+        self.into = into                   # go on in this song folder (an Overnight split that was stopped)
+        self.waiting = self.split_from = None
         self.cancelled = False
         self.running = True
         self.result = self.error = None
         self.progress = {"download": 0.0}  # the first step shows as started straight away
         self.steps = ["download"]
         out, tune = splitter.effective(opts, os.path.isfile(source))
+        self.night = splitter.model_for(opts, os.path.isfile(source)) == splitter.MODEL_NIGHT
         if splitter.model_for(opts, os.path.isfile(source)):
             self.steps.append("split")
-        if tune["original"] or any(tune["stems" if k == "stems6" else k] for k, on in out.items()
+        if tune["original"] or any(tune["stems" if k in splitter.STEM_SETS else k] for k, on in out.items()
                                    if on and k != "original"):
             self.steps.append("tune")
         if len(self.steps) > 1:
@@ -70,11 +113,40 @@ class SplitJob:
         if self.cancelled:
             raise splitter.Cancelled()
 
+    def _stage(self, key, frac):
+        if self.night and key == "split":
+            if frac > 0 and self.split_from is None:
+                self.split_from = (time.monotonic(), frac)
+            overnight.note_progress(frac)
+        self.app.events.put(("split_stage", self, key, frac))
+
+    def _wait(self, why):
+        self.waiting = why
+        self.app.events.put(("split_stage", self, "split", self.progress.get("split", 0.0)))
+
+    def left(self):
+        """Seconds of an Overnight split left: from its own pace, until then from this PC's usual one."""
+        f = self.progress.get("split", 0.0)
+        t0, f0 = self.split_from or (0, f)
+        if f > f0:
+            return max(0, (t0 + (time.monotonic() - t0) / (f - f0) * (1 - f0)) - time.monotonic())
+        return None
+
     def _work(self):
+        sep = None
+        if self.night and not splitter.SEPARATOR:
+            def sep(audio, model, on_progress, check):
+                return overnight.separate(audio, model, on_progress, check, waiting=self._wait)
+
+        def started(folder, name, artist):
+            if self.night:                 # remembered, so a restart of the PC doesn't lose the night's work
+                overnight.remember(self.source, name, artist, folder, self.opts)
+
         try:
-            res = splitter.run(self.source, self.name, self.opts,
-                               stage=lambda k, f: self.app.events.put(("split_stage", self, k, f)),
-                               check_cancel=self.check_cancel, artist=self.artist)
+            res = splitter.run(self.source, self.name, self.opts, stage=self._stage, separator=sep,
+                               check_cancel=self.check_cancel, artist=self.artist, into=self.into, started=started)
+            if self.night:
+                overnight.forget()
             self.app.events.put(("split_done", self, res, None))
         except splitter.Cancelled:
             self.app.events.put(("split_done", self, None, "Cancelled."))
@@ -125,6 +197,7 @@ class SplitPopover:
         self.body.pack(fill="both", expand=True, padx=(8, 4), pady=(0, 14))
         self._build_setup()
         self._build_suffixes()
+        self._build_night()
         self._build_work()
         self.show_info()        # the card's hint and the name field's placeholder, before anything is typed
         self.frame.bind("<Escape>", lambda e: self.close())
@@ -159,7 +232,8 @@ class SplitPopover:
             self.foot.pack(fill="x", side="bottom", padx=20, pady=(0, 16), before=self.body._parent_frame)
         else:
             self.foot.pack_forget()
-        for name, f in (("setup", self.setup), ("suffixes", self.suf), ("work", self.work)):
+        for name, f in (("setup", self.setup), ("suffixes", self.suf), ("night", self.night),
+                        ("work", self.work)):
             if name == which:
                 f.pack(fill="x", padx=12)
             else:
@@ -168,11 +242,14 @@ class SplitPopover:
         working = ("Splitting…" if job and os.path.isfile(job.source) else "Downloading…") if job and job.running \
             else "Split song"
         self.title.configure(text={"setup": "Split song", "suffixes": "Format and file names",
+                                   "night": "Overnight split",
                                    "work": working}[which])
         if which == "work":
             self.refresh_work()
         elif which == "setup":
             self.refresh_setup()
+        elif which == "night":
+            self.refresh_night()
         self.scroll_top()
 
     def scroll_top(self):
@@ -272,6 +349,24 @@ class SplitPopover:
         self.choices = split_choices.ChoiceRow(p, on_toggle=self.toggle, on_tune=self.toggle_tune,
                                                on_cog=lambda: self.show("suffixes"), bg=WAVE)
         self.choices.pack(fill="x")
+        # Overnight: how long this song takes; and a split that was stopped, to go on with
+        self.night_line = ctk.CTkFrame(p, fg_color="transparent")
+        self.night_lbl = ctk.CTkLabel(self.night_line, text="", font=font(12), text_color=AMBER_TXT, anchor="w",
+                                      justify="left", wraplength=390)
+        self.night_lbl.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(self.night_line, text="Details", width=0, height=24, corner_radius=6, font=font(12),
+                      fg_color="transparent", hover_color=BTN_HOVER, text_color=ACCENT_SOFT,
+                      command=lambda: self.show("night")).pack(side="right")
+        self.resume_box = ctk.CTkFrame(p, fg_color=AMBER_BG, border_color=AMBER_BORDER, border_width=1, corner_radius=8)
+        self.resume_lbl = ctk.CTkLabel(self.resume_box, text="", font=font(12), text_color=AMBER_TXT, anchor="w",
+                                       justify="left", wraplength=270)
+        self.resume_lbl.pack(side="left", fill="x", expand=True, padx=(12, 6), pady=7)
+        amber = dict(height=28, font=font(12), fg_color=AMBER_BG, hover_color=AMBER_BADGE,
+                     border_color=AMBER_BORDER, text_color=AMBER_TXT, corner_radius=6)
+        self.resume_drop = ToolButton(self.resume_box, "Forget", self.forget_night, width=64, **amber)
+        self.resume_drop.pack(side="right", padx=(0, 8), pady=6)
+        self.resume_btn = ToolButton(self.resume_box, "Continue", self.resume_night, width=80, **amber)
+        self.resume_btn.pack(side="right", padx=(0, 6), pady=6)
 
         # where it goes (the library: the same setting as Library in the cogwheel menu) and, folded
         # away until asked for, the exact files
@@ -369,9 +464,20 @@ class SplitPopover:
             self.drop_tip.pack_forget()
             self.yt_row.pack(fill="x", after=self.src_anchor)
         self.thumb.configure(image=icon("wave" if is_file else "youtube", DIM, 30 if not is_file else 26))
+        if self.s["out"].get("stems12") and not overnight.installed():      # the engine was removed
+            self.s["out"]["stems12"], self.s["out"]["stems6"] = False, True
+            self.s["stems_last"] = "stems6"
         out, tune = splitter.effective(self.s, is_file)
         self.choices.set_state(is_file, out, tune)
-        sel = [k for k in ("original", "karaoke", "stems", "stems6") if out[k]]
+        self.refresh_night_line()
+        job = overnight.unfinished()
+        if job and not (self.app.split_job and self.app.split_job.running):
+            self.resume_lbl.configure(text=f"The Overnight split of \u201c{job['name']}\u201d stopped at "
+                                           f"{job.get('frac', 0) * 100:.0f}%.")
+            self.resume_box.pack(fill="x", pady=(4, 8), before=self.src_anchor)
+        else:
+            self.resume_box.pack_forget()
+        sel = [k for k in ("original", "karaoke", *splitter.STEM_SETS) if out[k]]
         sel += ["tuned"] if tune["original"] else []
         splits = bool(splitter.model_for(self.s, is_file))
         verb = "Split song" if splits else ("Make files" if is_file else "Download")
@@ -466,24 +572,30 @@ class SplitPopover:
         return path if len(path) <= n else "…" + path[-(n - 1):]
 
     def toggle(self, key):
-        """original/karaoke: tick or untick. stems_box: Stems on (with the last 4 or 6) or off.
-        stems/stems6: pick 4 or 6 stems (this also ticks Stems)."""
+        """original/karaoke: tick or untick. stems_box: Stems on (with the last 4, 6 or 12) or off.
+        stems/stems6/stems12: pick 4, 6 or Overnight's 12 stems (this also ticks Stems)."""
         if key == "original" and self.source() != "file":
             return                                  # YouTube always keeps the original
+        if key == "stems12" and not overnight.installed():
+            self.show("night")                      # a separate download: what it is, and the warning, first
+            return
         out = self.s["out"]
         if key == "stems_box":
-            if out["stems"] or out["stems6"]:
-                self.s["stems_last"] = "stems6" if out["stems6"] else "stems"
-                out["stems"] = out["stems6"] = False
+            on = splitter.one_stem_set(out)
+            if on:
+                self.s["stems_last"] = on
+                out[on] = False
             else:
-                out[self.s.get("stems_last", "stems6")] = True
-        elif key in ("stems", "stems6"):
-            out["stems"], out["stems6"] = key == "stems", key == "stems6"
+                last = self.s.get("stems_last", "stems6")
+                out[last if last in splitter.STEM_SETS else "stems6"] = True
+        elif key in splitter.STEM_SETS:
+            for k in splitter.STEM_SETS:
+                out[k] = k == key
             self.s["stems_last"] = key
         else:
             out[key] = not out[key]
-        if key in ("stems_box", "stems", "stems6"):        # no stems: show the folder when done
-            self.open_folder_var.set(not (out["stems"] or out["stems6"]))
+        if key == "stems_box" or key in splitter.STEM_SETS:       # no stems: show the folder when done
+            self.open_folder_var.set(not splitter.stem_keys(out))
         self.save()
         self.refresh_setup()
 
@@ -493,7 +605,7 @@ class SplitPopover:
         self.refresh_preview()
 
     def toggle_tune(self, key):
-        k = "stems" if key == "stems6" else key
+        k = "stems" if key in splitter.STEM_SETS else key
         self.s["tune"][k] = not self.s["tune"][k]
         self.save()
         self.refresh_setup()
@@ -601,7 +713,170 @@ class SplitPopover:
             self.name_hint.set(f"Blank = {i['title'][:40]}")
             self.artist_hint.set(f"Blank = {i['artist'][:40]}" if i.get("artist")
                                  else f"Blank = {splitter.UNKNOWN_ARTIST}")
+        self.refresh_night_line()
         self.refresh_preview()
+
+    # ----- Overnight: 12 stems (a separate download, overnight.py) -----
+    def refresh_night_line(self):
+        """Under the choices while Overnight is picked: how long this song takes on this PC."""
+        if not self.s["out"].get("stems12"):
+            self.night_line.pack_forget()
+            return
+        dur = (self.info or {}).get("duration") or 0
+        long = f"This song takes {overnight.words(overnight.estimate(dur))}" if dur else \
+            f"A song takes {overnight.words(overnight.estimate(233))}"
+        self.night_lbl.configure(text=f"Beta. {long}. Leave the PC on and plugged in.")
+        self.night_line.pack(fill="x", pady=(2, 0), after=self.choices)
+
+    def _build_night(self):
+        p = self.night = ctk.CTkFrame(self.body, fg_color="transparent")
+        self._night_tick = None
+
+        def text(parent, **kw):
+            lbl = ctk.CTkLabel(parent, text="", font=font(13), anchor="w", justify="left", wraplength=460, **kw)
+            return lbl
+        self.night_what = text(p, text_color=TEXT2)
+        self.night_what.configure(text="Splits a song into 12 stems with Meta's DeFormer: vocals, drums, bass, piano, "
+                                       "acoustic guitar, electric guitar, keyboards, strings, brass & woodwinds, "
+                                       "pitched percussion, sitar and sound effects.")
+        self.night_what.pack(fill="x", pady=(4, 10))
+        warn = ctk.CTkFrame(p, fg_color=AMBER_BG, border_color=AMBER_BORDER, border_width=1, corner_radius=8)
+        warn.pack(fill="x")
+        self.night_warn = text(warn, text_color=AMBER_TXT)
+        self.night_warn.configure(wraplength=440)
+        self.night_warn.pack(fill="x", padx=12, pady=10)
+        self.night_facts = text(p, text_color=MUTED)
+        self.night_facts.pack(fill="x", pady=(10, 0))
+        self.night_bar = ctk.CTkProgressBar(p, height=6, progress_color=ACCENT, fg_color=BORDER2)
+        self.night_msg = text(p, text_color=MUTED)
+        self.night_msg.pack(fill="x", pady=(10, 0))
+        foot = self.night_foot = ctk.CTkFrame(p, fg_color="transparent")
+        foot.pack(fill="x", pady=(14, 4))
+        self.night_go = ToolButton(foot, "Download", self.night_action, primary=True, height=36, width=150)
+        self.night_go.pack(side="right")
+        self.night_back = ToolButton(foot, "Not now", self.night_leave, height=36, width=90)
+        self.night_back.pack(side="right", padx=8)
+        self.night_remove = ToolButton(foot, "Remove the engine", self.remove_night, height=36)
+
+    def refresh_night(self):
+        """The warning and the download; the same page shows the facts (and Remove) once it is there."""
+        if self._night_tick:
+            self.root.after_cancel(self._night_tick)
+            self._night_tick = None
+        setup = getattr(self.app, "night_setup", None)
+        ready = overnight.installed()
+        problem = None if ready else overnight.problem()
+        card = overnight.card() or {}
+        hours = overnight.words(overnight.estimate(233))          # a song of 3:53, the one it was measured on
+        self.night_warn.configure(text=f"This is a Beta version, and it is slow: {hours} per song on this PC. "
+                                       "Start it in the evening, and leave the PC on and plugged in. "
+                                       "If it is stopped, it can go on where it was."
+                                  if card and not problem else
+                                  f"This is a Beta version, and it is slow: {hours} per song on a small graphics "
+                                  "card.")
+        facts = []
+        if problem:
+            facts = [problem]
+        elif card:
+            facts = [f"Graphics card: {card['name']}, {card['mb'] / 1024:.0f} GB."]
+        if not ready:
+            facts.insert(0, f"It is a separate download of {overnight.size() / 1e9:.1f} GB, once. It takes "
+                            f"{overnight.DISK / 1e9:.0f} GB on the disk ("
+                            f"{(overnight.size() + overnight.DISK) / 1e9:.0f} GB while installing).")
+        facts.append("DeFormer is for non-commercial use only (CC BY-NC 4.0).")
+        self.night_facts.configure(text="\n".join(facts))
+        self.night_bar.pack_forget()
+        self.night_remove.pack_forget()
+        self.night_msg.configure(text="", text_color=MUTED)
+        if setup and setup.running:
+            words = {"download": "Downloading", "unpack": "Unpacking", "check": "Trying it on the graphics card"}
+            left = setup.left()
+            pct = f" {setup.frac * 100:.0f}%" if setup.step != "check" else ""
+            self.night_msg.configure(text="Stopping…" if setup.cancelled else words[setup.step] + pct
+                                     + (f" · {fmt_left(left)}" if left else "")
+                                     + ". You can close this and keep using the player.")
+            self.night_bar.set(setup.frac if setup.step != "check" else 1.0)
+            self.night_bar.pack(fill="x", pady=(12, 0), before=self.night_msg)
+            self.night_go.configure(text="Stop", state="normal", fg_color=ACCENT)
+            self.night_back.configure(text="Back")
+        elif ready:
+            if setup and setup.done:
+                self.night_msg.configure(text="Overnight is ready.", text_color=GREEN_TXT)
+            self.night_go.configure(text="Use Overnight", state="normal", fg_color=ACCENT)
+            self.night_back.configure(text="Back")
+            if not (self.app.split_job and self.app.split_job.running):
+                self.night_remove.pack(side="left")
+        else:
+            if setup and setup.error:
+                self.night_msg.configure(text=setup.error, text_color=AMBER_TXT)
+            had = overnight.have()
+            self.night_go.configure(text=f"Download {(overnight.size() - had) / 1e9:.1f} GB" if not had else
+                                    f"Go on ({(overnight.size() - had) / 1e9:.1f} GB left)",
+                                    state="disabled" if problem else "normal", fg_color=CONTROL if problem else ACCENT)
+            self.night_back.configure(text="Back" if problem else "Not now")
+        if setup and setup.running and self.night.winfo_exists():
+            self._night_tick = self.root.after(500, self._night_again)
+
+    def _night_again(self):
+        self._night_tick = None
+        if self.night.winfo_exists() and self.night.winfo_manager():
+            self.refresh_night()
+
+    def night_action(self):
+        """The main button: Download, Stop, or Use Overnight."""
+        setup = getattr(self.app, "night_setup", None)
+        if setup and setup.running:
+            setup.cancelled = True
+        elif overnight.installed():
+            for k in splitter.STEM_SETS:
+                self.s["out"][k] = k == "stems12"
+            self.s["stems_last"] = "stems12"
+            self.open_folder_var.set(False)
+            self.save()
+            self.show("setup")
+            return
+        else:
+            self.app.night_setup = OvernightSetup()
+        self.refresh_night()
+
+    def night_leave(self):
+        self.show("setup")
+
+    def remove_night(self):
+        def answer(yes):
+            if yes:
+                try:
+                    overnight.remove()
+                except Exception as e:
+                    self.night_msg.configure(text=str(e), text_color=AMBER_TXT)
+                    return
+                self.app.night_setup = None
+                self.refresh_night()
+        self.app.ask_choice("Remove the Overnight engine", f"This frees {overnight.DISK / 1e9:.0f} GB. Your songs and "
+                            "stems stay. To use Overnight again, it has to be downloaded again.",
+                            [("Remove", True, True), ("Cancel", None, False)], answer)
+
+    def resume_night(self):
+        job = overnight.unfinished()
+        if not job or (self.app.split_job and self.app.split_job.running):
+            return
+        if not overnight.installed():
+            self.show("night")
+            return
+        opts = splitter.default_settings()
+        opts.update({k: v for k, v in job["opts"].items() if k in opts or k == "into"})
+        opts["workspace"], opts["into"] = not self.app.lanes, "add"      # tracks are open: only saved
+        self.app.split_job = SplitJob(self.app, job["source"], job["name"], opts, artist=job["artist"],
+                                      into=job["folder"])
+        self.show("work")
+
+    def forget_night(self):
+        def answer(yes):
+            if yes:
+                overnight.forget(windows_too=True)
+                self.refresh_setup()
+        self.app.ask_choice("Forget this split", "The part that is done is thrown away. The song folder stays.",
+                            [("Forget it", True, True), ("Cancel", None, False)], answer)
 
     # ----- suffix settings (cogwheel) -----
     def _build_suffixes(self):
@@ -705,9 +980,10 @@ class SplitPopover:
             prog = job.progress.get(k, 0.0)
             if k == "split":
                 out, _ = splitter.effective(job.opts, job.local)
-                n = 6 if out["stems6"] else 4 if out["stems"] else 0
-                lbl.configure(text=f"Split with AI ({n} stems" + (" + karaoke)" if out["karaoke"] else ")")
-                              if n else "Split with AI (karaoke)")
+                n = len(splitter.stem_keys(out))
+                how = "overnight" if job.night else "with AI"
+                what = f"{n} stems" + (" + karaoke" if out["karaoke"] else "") if n else "karaoke"
+                lbl.configure(text=f"Split {how} ({what})")
             elif k == "download":
                 lbl.configure(text=job.step_text(k))
             started = k in job.progress
@@ -721,7 +997,9 @@ class SplitPopover:
             elif active:
                 dot.configure(image=icon("dot", ACCENT, 12))
                 lbl.configure(text_color=TEXT, font=font(13, "bold"))
-                meta.configure(text=f"{int(prog * 100)}%" if prog > 0 else "starting…")
+                left = job.left() if k == "split" and job.night else None
+                meta.configure(text=(f"{int(prog * 100)}%" if prog > 0 else "starting…")
+                               + (f" · {fmt_left(left)}" if left else ""))
                 bar.set(prog)
                 bar.pack(fill="x", padx=(28, 0), pady=(4, 0))
             else:
@@ -732,8 +1010,14 @@ class SplitPopover:
         self.show_btn.pack_forget()
         self.again_btn.pack_forget()
         if job.running:
-            self.work_msg.configure(text="You can keep using the player meanwhile. The first split also "
-                                         "downloads the AI model once.", text_color=MUTED)
+            msg = "You can keep using the player meanwhile. The first split also downloads the AI model once."
+            if job.night:
+                msg = {"battery": "Waiting: the battery is almost empty. Plug in the charger.",
+                       "card": "Waiting: the graphics card's memory is full. Close other programs that use it "
+                               "(games, video).",
+                       None: "Beta. Leave the PC on and plugged in, and keep NiSH Player open. If it is stopped, "
+                             "it can go on where it was."}[job.waiting]
+            self.work_msg.configure(text=msg, text_color=AMBER_TXT if job.waiting else MUTED)
             self.work_btn.configure(text="Cancel")
         elif job.error:
             self.work_msg.configure(text=job.error, text_color=AMBER_TXT)
@@ -744,6 +1028,8 @@ class SplitPopover:
             msg = f"Saved {n} file{'s' if n > 1 else ''} in {self._short(res['folder'], 50)}"
             if res.get("tuning"):
                 msg += "\n" + res["tuning"]
+            if res.get("quiet"):
+                msg += "\nNearly silent, so not opened in the player: " + ", ".join(res["quiet"]) + "."
             self.work_msg.configure(text=msg, text_color=GREEN_TXT)
             self.work_btn.configure(text="Close")
             self.again_btn.pack(side="right", padx=8)

@@ -375,7 +375,14 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             return
         self.export_dialog = ExportDialog(self)
 
-    def close(self):
+    def close(self, sure=False):
+        job = self.split_job
+        if job and job.running and job.night and not sure:
+            self.ask_choice("Overnight split", f"The split of \u201c{job.name}\u201d isn't finished. If you close now, "
+                            "you can go on with it later from Split song.",
+                            [("Keep it running", None, True), ("Close anyway", "close", False)],
+                            lambda v: self.close(sure=True) if v == "close" else None)
+            return
         if not self.confirm_discard():
             return
         self.player.close()

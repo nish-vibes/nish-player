@@ -1075,6 +1075,39 @@ def run(app, out_dir):
         click("toggle", "stems")                    # the 4 | 6 switch
         assert pop.s["out"]["stems"] and not pop.s["out"]["stems6"]
         click("toggle", "stems6")
+        # Overnight (Beta) is a separate download: the warning comes first, and only with a card that can run it
+        import overnight
+        was = overnight._card, overnight.installed, overnight.have
+        overnight.installed, overnight.have = lambda: False, lambda: 0
+        overnight._card = {}
+        click("toggle", "stems12")
+        yield 0.3
+        assert pop.night.winfo_ismapped() and pop.title.cget("text") == "Overnight split"
+        assert "Beta" in pop.night_warn.cget("text") and "NVIDIA" in pop.night_facts.cget("text")
+        assert pop.night_go.cget("state") == "disabled" and pop.s["out"]["stems6"]
+        overnight._card = {"name": "GeForce RTX 2050", "mb": 4096, "driver": "573.44"}
+        pop.refresh_night()
+        yield 0.2
+        txt = pop.night_warn.cget("text")
+        assert "Beta" in txt and "about 5 h per song" in txt, txt
+        assert pop.night_go.cget("text") == "Download 4.1 GB" and pop.night_go.cget("state") == "normal"
+        shot("3d-overnight-warning")
+        pop.night_back.invoke()                     # Not now: nothing is downloaded, the choice stays as it was
+        yield 0.2
+        assert pop.setup.winfo_ismapped() and pop.s["out"]["stems6"] and not pop.s["out"]["stems12"]
+        overnight.installed = lambda: True
+        click("toggle", "stems12")
+        yield 0.2
+        assert pop.s["out"]["stems12"] and not pop.s["out"]["stems6"] and pop.night_line.winfo_ismapped()
+        assert "Smoke Song Brass & Woodwinds Auto440.flac" in pop.preview.cget("text"), pop.preview.cget("text")
+        assert "Beta. This song takes" in pop.night_lbl.cget("text"), pop.night_lbl.cget("text")
+        shot("3e-overnight-picked")
+        overnight.installed = lambda: False         # the engine was removed: back to 6 stems
+        pop.refresh_setup()
+        yield 0.2
+        assert pop.s["out"]["stems6"] and not pop.night_line.winfo_ismapped()
+        overnight._card, overnight.installed, overnight.have = was
+        log("ok: Overnight warns (Beta, hours, download size) before downloading and needs an NVIDIA card")
         tabs = [h[4][1] for h in ch.hits if h[4][0] == "tune"]
         assert sorted(tabs) == ["karaoke", "original", "stems"], tabs   # an Auto 440 for each choice
         click("tune", "karaoke")

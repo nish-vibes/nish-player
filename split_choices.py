@@ -1,10 +1,11 @@
 """The Split dialog's choice row, drawn on one canvas (the design needs shapes Tk widgets can't do):
 
-    Original | [x] Karaoke | [x] Stems  (4 | 6) | cog
+    Original | [x] Karaoke | [x] Stems  (4 | 6 | Overnight) | cog
       Auto 440    Auto 440 tab      Auto 440 tab
 
 - Karaoke and Stems are independent, so they have square check boxes (round marks would mean
-  "one of these"). How many stems is a small 4 | 6 switch inside the Stems tile.
+  "one of these"). How many stems is a small 4 | 6 | Overnight switch inside the Stems tile. Overnight
+  (Beta) is a separate download: picking it the first time shows a warning first (split_ui).
 - YouTube always keeps the original: that tile is plain text ("always kept"), not a control.
   For a file on this computer it is a check box ("copy → project").
 - Each choice has an Auto 440 tab hanging from its bottom edge, with its own check box:
@@ -55,8 +56,10 @@ class ChoiceRow(tk.Canvas):
         self.bind("<Leave>", lambda e: self._set_hover(None))
 
     # ----- public -----
-    def set_state(self, is_file, out, tune):
+    def set_state(self, is_file, out, tune, night="12 · Beta, takes hours"):
+        """night: the Stems tile's line while Overnight is picked."""
         self.state = (bool(is_file), dict(out), dict(tune))
+        self.night = night
         self.draw()
 
     # ----- geometry -----
@@ -76,7 +79,7 @@ class ChoiceRow(tk.Canvas):
         is_file, out, tune = self.state
         cols = self.columns()
         T = theme
-        on_any_stem = bool(out.get("stems") or out.get("stems6"))
+        on_any_stem = bool(out.get("stems") or out.get("stems6") or out.get("stems12"))
 
         # tabs that are "off" are tucked under their choice: draw them first
         tabs = [("karaoke", cols["karaoke"], bool(out.get("karaoke")), bool(tune.get("karaoke"))),
@@ -94,13 +97,13 @@ class ChoiceRow(tk.Canvas):
         # Karaoke
         x0, x1 = cols["karaoke"]
         self._tile("karaoke", x0, x1, bool(out.get("karaoke")), "Karaoke", "MP3 320")
-        # Stems: check box + 4 | 6
+        # Stems: check box + 4 | 6 | Overnight
         gx0, gx1 = cols["stems_group"]
-        six = bool(out.get("stems6"))
-        note = ("6 · adds guitar and piano" if six else "4 · vocals, drums, bass, other") if on_any_stem \
-            else "vocals, drums, bass…"
+        picked = next((k for k in ("stems12", "stems6", "stems") if out.get(k)), None)
+        note = {"stems12": self.night, "stems6": "6 · adds guitar and piano",
+                "stems": "4 · vocals, drums, bass, other"}.get(picked, "vocals, drums, bass…")
         self._tile("stems_box", gx0, gx1, on_any_stem, "Stems", note)
-        self._count_switch(gx1, on_any_stem, six)
+        self._count_switch(gx1, picked)
         # cog
         cx0, cx1 = cols["cog"]
         self.create_polygon(_round_points(cx0, 0.5, cx1 - 0.5, TILE_H - 0.5, (6, 6, 6, 6)), smooth=True,
@@ -140,7 +143,7 @@ class ChoiceRow(tk.Canvas):
         self.create_text(x0 + 30, 17, text=title, anchor="w", fill=T.TEXT if on else T.SOFT,
                          font=(T.UI, 10, "bold"))
         nf = (T.UI, 9)
-        right = x1 - 70 if key == "stems_box" else x1
+        right = x1 - self.SWITCH_W - 18 if key == "stems_box" else x1
         self.create_text(x0 + 11, 36, text=self._fit(note, nf, x1 - x0 - 16), anchor="w",
                          fill=T.ACCENT_SOFT if on else T.DIM, font=nf)
         self.hits.append((x0, 0, right, TILE_H, ("toggle", key)))
@@ -153,24 +156,27 @@ class ChoiceRow(tk.Canvas):
         self.create_text(x0 + 11, 17, text=title, anchor="w", fill=T.SOFT, font=(T.UI, 10, "bold"))
         self.create_text(x0 + 11, 36, text=note, anchor="w", fill=T.DIM, font=(T.UI, 9))
 
-    def _count_switch(self, gx1, on, six):
-        """4 | 6 inside the Stems tile, at the right of its title. Clicking a number also ticks Stems."""
+    SWITCH = (("stems", "4", 26), ("stems6", "6", 26), ("stems12", "Overnight", 70))
+    SWITCH_W = sum(w for _, _, w in SWITCH)
+
+    def _count_switch(self, gx1, choice):
+        """4 | 6 | Overnight inside the Stems tile, at the right of its title. A click also ticks Stems."""
         T = theme
-        w, h = 26, 20
+        h = 20
         x1 = gx1 - 10
-        x0 = x1 - 2 * w
+        sx0 = x0 = x1 - self.SWITCH_W
         y0 = 7
         self.create_polygon(_round_points(x0, y0, x1, y0 + h, (6, 6, 6, 6)), smooth=True,
                             fill=T.FIELD, outline=T.BORDER2)
-        for i, (key, label) in enumerate((("stems", "4"), ("stems6", "6"))):
-            sx0 = x0 + i * w
-            picked = on and (six == (key == "stems6"))
+        for key, label, w in self.SWITCH:
+            picked = key == choice
             if picked:
                 self.create_polygon(_round_points(sx0 + 2, y0 + 2, sx0 + w - 2, y0 + h - 2, (4, 4, 4, 4)),
                                     smooth=True, fill=T.ACCENT, outline="")
-            fg = T.ACCENT_TXT if picked else (T.SOFT if on else T.DIM)
+            fg = T.ACCENT_TXT if picked else (T.SOFT if choice else T.DIM)
             self.create_text(sx0 + w / 2, y0 + h / 2, text=label, fill=fg, font=(T.UI, 9, "bold"))
             self.hits.append((sx0, 0, sx0 + w, TILE_H, ("toggle", key)))
+            sx0 += w
 
     def _tab(self, key, x0, x1, made, on):
         T = theme

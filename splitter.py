@@ -6,7 +6,7 @@ Folder layout in the library (suffixes are configurable, added after the name wi
     <library>/<Artist>/<Name>/~<Artist> - <Name> ORIGINAL.<ext>   original, not re-encoded (Opus saved as .opus)
     <library>/<Artist>/<Name>/<Name> Auto440.flac             the original tuned to A = 440 Hz
     <library>/<Artist>/<Name>/<Name> KARAOKE[ Auto440].mp3    karaoke, always MP3 320
-    <library>/<Artist>/<Name>/Separated Stems - <Name>/<Name> Vocals[ Auto440].flac ...   4 or 6 stems
+    <library>/<Artist>/<Name>/Separated Stems - <Name>/<Name> Vocals[ Auto440].flac ...   4, 6 or 12 stems
 An artist folder that exists is shared by all that artist's songs; a song folder that exists is never
 written into: the Split dialog asks first and uses '<Name> (2)' (see free_name).
 YouTube imports always keep the original (and its Auto440 copy when that switch is on).
@@ -23,16 +23,26 @@ from pathlib import Path
 import numpy as np
 
 import engine
+import overnight
 import tuning
 import ytpack
 
 SETTINGS_FILE = engine.DATA_DIR / "split.json"
 SIX = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 FOUR = ["vocals", "drums", "bass", "other"]
+# Overnight (Beta): DeFormer's stems, by its own names (overnight.py), in the order they are shown
+TWELVE = ["vocals", "drums", "bass", "piano", "ac_guitar", "e_guitar", "keys", "strings", "wind",
+          "pitched_perc", "sitar", "sfx"]
+STEM_SETS = {"stems": FOUR, "stems6": SIX, "stems12": TWELVE}       # how many stems: one of these, or none
 LABELS = {"vocals": "Vocals", "drums": "Drums", "bass": "Bass", "guitar": "Guitar", "piano": "Piano",
-          "other": "Other", "karaoke": "Karaoke", "original": "Original", "tuned": "Original 440 Hz"}
+          "other": "Other", "ac_guitar": "Acoustic Guitar", "e_guitar": "Electric Guitar", "keys": "Keyboards",
+          "strings": "Strings", "wind": "Brass & Woodwinds", "pitched_perc": "Pitched Percussion",
+          "sitar": "Sitar", "sfx": "Sound Effects",
+          "karaoke": "Karaoke", "original": "Original", "tuned": "Original 440 Hz"}
 MODEL_BEST = "htdemucs_ft"     # fine-tuned: the best Demucs model for vocals/drums/bass/other
 MODEL_SIX = "htdemucs_6s"      # the only Demucs model with guitar and piano
+MODEL_NIGHT = "deformer_m"     # Meta's DeFormer, a separate download (overnight.py)
+NEARLY_SILENT = 40             # dB: a stem whose loudest moment is this far below the song's stays out of the player
 UNKNOWN_ARTIST = "Unknown Artist"
 
 
@@ -47,16 +57,19 @@ def _desktop():
 DEFAULTS = {
     # stems are named like their tracks in the player (Vocals, not VOX), so a name means one thing
     "suffixes": {"original": "ORIGINAL", "tune": "Auto440", "karaoke": "KARAOKE", "vocals": "Vocals",
-                 "drums": "Drums", "bass": "Bass", "guitar": "Guitar", "piano": "Piano", "other": "Other"},
+                 "drums": "Drums", "bass": "Bass", "guitar": "Guitar", "piano": "Piano", "other": "Other",
+                 "ac_guitar": "Acoustic Guitar", "e_guitar": "Electric Guitar", "keys": "Keyboards",
+                 "strings": "Strings", "wind": "Brass & Woodwinds", "pitched_perc": "Pitched Percussion",
+                 "sitar": "Sitar", "sfx": "Sound Effects"},
     "stems_folder": "Separated Stems - {name}",
     "fmt": "FLAC",              # stems and the Auto440 copy (karaoke is always MP3 320)
     "out_root": "",             # '' = the Desktop
-    "out": {"original": True, "karaoke": False, "stems": False, "stems6": True},
+    "out": {"original": True, "karaoke": False, "stems": False, "stems6": True, "stems12": False},
     "tune": {"original": True, "karaoke": True, "stems": True},
     "workspace": True,
     "open_folder": False,       # open the song's folder when done (on when no stems are made)
     "source": "youtube",        # "youtube" (a link) or "file" (a file on this computer)
-    "stems_last": "stems6",     # 4 or 6 stems, used when Stems is ticked again
+    "stems_last": "stems6",     # 4, 6 or 12 stems, used when Stems is ticked again
     "show_files": False,        # the Split dialog's file list, folded away by default
 }
 OLD_STEM_SUFFIXES = {"vocals": ("VOX", "Vocals"), "drums": ("DRM", "Drums"), "bass": ("BASS", "Bass"),
@@ -93,8 +106,7 @@ def load_settings():
     for k, (old, new) in OLD_STEM_SUFFIXES.items():     # the old default codes become the track names
         if s["suffixes"].get(k) == old:
             s["suffixes"][k] = new
-    if s["out"]["stems"] and s["out"]["stems6"]:
-        s["out"]["stems"] = False
+    one_stem_set(s["out"])
     return s
 
 
@@ -111,16 +123,28 @@ def set_location(folder):
     return s
 
 
+def one_stem_set(out):
+    """Stems, Stems x6 and Overnight exclude each other: the most stems win. Returns the one that is on."""
+    on = next((k for k in ("stems12", "stems6", "stems") if out.get(k)), None)
+    for k in STEM_SETS:
+        out[k] = k == on
+    return on
+
+
+def stem_keys(out):
+    """The stems that will be made, in display order."""
+    return next((keys for k, keys in reversed(STEM_SETS.items()) if out.get(k)), [])
+
+
 def effective(opts, local):
     """(outputs, tune flags) as they will really be used. YouTube always keeps the original;
     the Auto440 copy of the original is made whenever its switch is on (also without the copy, for a
-    file); Stems and Stems x6 exclude each other."""
+    file)."""
     out = dict(opts["out"])
     tune = dict(opts["tune"])
     if not local:
         out["original"] = True
-    if out.get("stems6"):
-        out["stems"] = False
+    one_stem_set(out)
     return out, tune
 
 
@@ -166,7 +190,7 @@ def plan(name, opts, orig_ext=".opus", local=False, tuned=True, artist=""):
         items.append(("tuned", _n(name, sfx["tune"]) + ext, LABELS["tuned"]))
     if out["karaoke"]:
         items.append(("karaoke", _n(name, sfx["karaoke"], T("karaoke")) + ".mp3", "Karaoke"))
-    keys = SIX if out["stems6"] else FOUR if out["stems"] else []
+    keys = stem_keys(out)
     if keys:
         folder = sanitize(opts["stems_folder"].replace("{name}", name), limit=100)
         for k in keys:
@@ -214,6 +238,8 @@ def project_rel(name, artist=""):
 def model_for(opts, local=False):
     """Which AI runs, or None: always the best one for the choice."""
     out, _ = effective(opts, local)
+    if out["stems12"]:
+        return MODEL_NIGHT
     if out["stems6"]:
         return MODEL_SIX
     if out["stems"] or out["karaoke"]:
@@ -224,10 +250,8 @@ def model_for(opts, local=False):
 def workspace_keys(opts, local=False):
     """Which of the written files go into the player."""
     out, _ = effective(opts, local)
-    if out["stems6"]:
-        return SIX
-    if out["stems"]:
-        return FOUR
+    if stem_keys(out):
+        return stem_keys(out)
     if out["karaoke"]:
         return ["karaoke"]
     # the original itself: the player's Auto 440 follows the sheet's "Tune to A = 440" for it (live,
@@ -429,14 +453,24 @@ def demucs_separate(audio, model_name, on_progress, check_cancel):
 SEPARATOR = None  # tests can swap in a stand-in for the AI
 
 
+def loudest(audio, frame=4410):
+    """The level (dBFS) of the loudest tenth of a second."""
+    n = len(audio) // frame * frame
+    x = audio[:n].reshape(-1, frame * audio.shape[1]) if n else audio.reshape(1, -1)
+    rms = np.sqrt(np.einsum("ij,ij->i", x, x, dtype=np.float64) / max(1, x.shape[1]))
+    return 20 * np.log10(max(1e-9, float(rms.max(initial=0.0))))
+
+
 def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: None, separator=None, artist="",
-        into=None):
+        into=None, started=lambda folder, name, artist: None):
     """source: YouTube link or a local file. name: '' = use the video title / file name.
     artist: '' = the artist YouTube or the file's tags give, else Unknown Artist.
     into: write into this song folder (made by another app, e.g. Notbanken) instead of a new one.
 
+    started(folder, name, artist) is called when the song folder is there (before the long work).
     stage(key, frac) reports progress for 'download', 'split', 'tune', 'save'.
-    Returns {"folder", "files": {key: path}, "load": [(path, label)], "tuning": text, "name", "project"}."""
+    Returns {"folder", "files": {key: path}, "load": [(path, label)], "tuning": text, "name", "project",
+    "quiet": [labels of stems that are nearly silent: saved, but not opened in the player]}."""
     opts = copy.deepcopy(opts)
     local = os.path.isfile(source)
     out, tune = effective(opts, local)
@@ -482,6 +516,7 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
             orig = download(source, folder, _n(top_name(artist, name), sfx["original"]), lambda p: stage("download", p),
                             check_cancel, work=work)
             files["original"] = orig
+        started(folder, name, artist)
         if not orig.exists() or orig.stat().st_size == 0:
             raise RuntimeError("The original audio couldn't be saved in the song folder.")
         stage("download", 1.0)
@@ -489,7 +524,7 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
 
         model = model_for(opts, local)
         want_tune = tune["original"] or any(tune.get(k) for k, on in out.items() if on and k in ("karaoke", "stems")) \
-            or (out["stems6"] and tune.get("stems"))
+            or (bool(stem_keys(out)) and tune.get("stems"))
         need_audio = model or tune["original"]
         audio = engine.decode(orig) if need_audio else None
 
@@ -497,15 +532,24 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
         sep = {}
         if model:
             stage("split", 0.0)
-            sep = (separator or SEPARATOR or demucs_separate)(audio, model, lambda p: stage("split", p), check_cancel)
+            ai = overnight.separate if model == MODEL_NIGHT else demucs_separate
+            sep = (separator or SEPARATOR or ai)(audio, model, lambda p: stage("split", p), check_cancel)
             stage("split", 1.0)
             check_cancel()
         outputs = {}
-        keys = SIX if out["stems6"] else FOUR if out["stems"] else []
+        keys = stem_keys(out)
         for k in keys:
             outputs[k] = sep.get(k, np.zeros_like(audio))
+        quiet = []
+        if model == MODEL_NIGHT:          # twelve kinds of instruments: most songs don't have them all
+            limit = loudest(audio) - NEARLY_SILENT
+            quiet = [k for k in keys if loudest(outputs[k]) < limit]
+            quiet = [] if len(quiet) == len(keys) else quiet
         if out["karaoke"]:
-            outputs["karaoke"] = sum(v for k, v in sep.items() if k != "vocals")
+            if model == MODEL_NIGHT:      # these stems don't add up to the whole song: take the vocals out of it
+                outputs["karaoke"] = audio - sep["vocals"]
+            else:
+                outputs["karaoke"] = sum(v for k, v in sep.items() if k != "vocals")
         if tune["original"]:
             outputs["tuned"] = audio
 
@@ -554,6 +598,8 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
         stage("save", 1.0)
         load = []
         for k in workspace_keys(opts, local):
+            if k in quiet:
+                continue
             if k in files:
                 load.append((files[k], labels.get(k, name)))
             elif k == "original":                 # a file from this computer that wasn't copied
@@ -568,7 +614,7 @@ def run(source, name, opts, stage=lambda key, frac: None, check_cancel=lambda: N
                 traceback.print_exc()
                 proj = None
         return {"folder": folder, "files": files, "load": load, "tuning": tuning_text, "name": name,
-                "auto440": auto440,
+                "auto440": auto440, "quiet": [LABELS[k] for k in quiet],
                 "artist": artist_name(artist),
                 "project": proj}
     finally:
