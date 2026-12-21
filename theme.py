@@ -517,16 +517,6 @@ def no_image(label):
         pass
 
 
-def place_px(widget, x, y, **kw):
-    """place() at screen pixels. CustomTkinter widgets scale place() positions by the Windows display
-    scaling (125 %, 150 %), which put hints, toasts and popovers in the wrong spot, even outside the
-    window: hand them unscaled positions. Plain Tk widgets take pixels as they are."""
-    if isinstance(widget, ctk.CTkBaseClass):
-        k = ctk.ScalingTracker.get_widget_scaling(widget)
-        x, y = x / k, y / k
-    widget.place(x=x, y=y, **kw)
-
-
 def fit_popover(frame, root, x, y):
     """Place a popover at (x, y) in the window (screen pixels), kept inside the window."""
     root.update_idletasks()

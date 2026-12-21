@@ -184,7 +184,6 @@ def run(app, out_dir):
     def steady(tag):
         """Changing numbers, hovering and clicking moves nothing: every control keeps its place and size.
         Returns what moved (a widget, the action, before and after)."""
-        import tkinter as tk
         bad = []
         names = {}
         for attr in ("time_lbl", "speed_val", "pitch_val", "fine_val", "master_db", "fade_val", "tempo_entry",
