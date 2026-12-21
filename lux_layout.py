@@ -100,8 +100,9 @@ class LuxLayoutMixin:
         ctk.CTkLabel(left, text=" Player", font=num_font(20), text_color=MUTED).pack(side="left")
         self.song_sep = ctk.CTkLabel(left, text="      ", font=font(13), text_color=MUTED)
         self.song_lbl = ctk.CTkLabel(left, text="", font=font(13), text_color=MUTED)
-        self.status = ctk.CTkLabel(bar, text="", font=font(12), text_color=AMBER_TXT)
+        self.status = ctk.CTkLabel(bar, text="", font=font(12), text_color=AMBER_TXT, justify="right")
         self.status.grid(row=0, column=1, sticky="e", padx=12)
+        self._status_wrap = None
 
         right = ctk.CTkFrame(bar, fg_color="transparent")
         right.grid(row=0, column=2, padx=32, pady=14, sticky="e")
@@ -148,6 +149,22 @@ class LuxLayoutMixin:
         self.settings_pop = None
         self._style_cog()
         ctk.CTkFrame(self.root, fg_color=SEPARATOR, height=1, corner_radius=0).grid(row=0, column=0, sticky="sew")
+        for w in (bar, left, right):     # the window, or the song name or buttons beside it, changed size
+            w.bind("<Configure>", lambda e: self._fit_status(bar, left, right), add="+")
+
+    def _fit_status(self, bar, left, right):
+        """A long notice in the header ("No audio output found …") goes onto two lines when the window is
+        narrow (150 % scaling) instead of being cut off. The room comes from the header's width less its
+        two sides, which the notice never changes, so this can't feed back on itself."""
+        sc = self.ruler_scale()
+        try:
+            room = (bar.winfo_width() - left.winfo_reqwidth() - right.winfo_reqwidth()) / sc - 2 * 32 - 2 * 32 - 2 * 12
+        except tk.TclError:
+            return
+        wrap = int(max(120, room))
+        if wrap != self._status_wrap:
+            self._status_wrap = wrap
+            self.status.configure(wraplength=wrap)
 
     def _popup(self, items, x, y):
         """A small menu in Lux colours: items = [(label, command) | None for a line]."""

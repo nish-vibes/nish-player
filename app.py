@@ -56,6 +56,7 @@ def splitter_is_url(src):
 
 class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin, EditingMixin):
     """The main window. Its parts live in layout.py, tracks.py, speed_pitch.py and project_ui.py."""
+    NO_AUDIO = "No audio output found – playback is off, export still works"
 
     def __init__(self, root):
         self.root = root
@@ -114,7 +115,7 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
         self._build_ui()
 
         if not self.player.open_stream():
-            self.status.configure(text="No audio output found – playback is off, export still works")
+            self.status.configure(text=self.NO_AUDIO)
 
         if self.dnd:
             try:
@@ -434,8 +435,7 @@ class App(LayoutMixin, LuxLayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixi
     def flash(self, msg, ms=4000):
         self.status.configure(text=msg, text_color=AMBER_TXT)
         def back():
-            no_audio = "No audio output found – playback is off, export still works"
-            self.status.configure(text="" if self.player.stream is not None else no_audio)
+            self.status.configure(text="" if self.player.stream is not None else self.NO_AUDIO)
         self.root.after(ms, back)
 
     # ----- export -----

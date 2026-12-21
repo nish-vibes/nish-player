@@ -279,10 +279,12 @@ def run(app, out_dir):
         pct = round(scale * 100)
         for mode in ("lux", "dark", "light"):
             app.apply_theme(mode)
+            app.status.configure(text=app.NO_AUDIO)     # the longest notice the header shows (no sound card)
             yield 1.2
             shot(f"{pct}-{mode}")
             bad += fit_check(f"{pct} % {mode}")
         app.apply_theme("dark")
+        app.status.configure(text="" if app.player.stream is not None else app.NO_AUDIO)
         ctk.set_widget_scaling(1.0)
         ctk.set_window_scaling(1.0)
         r.tk.call("tk", "scaling", tk0)
