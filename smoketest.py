@@ -293,7 +293,6 @@ def run(app, out_dir):
 
     def steps():
         root = app.root
-        import json
         import theme
         try:
             saved = json.loads((engine.DATA_DIR / "settings.json").read_text(encoding="utf-8")).get("theme")
