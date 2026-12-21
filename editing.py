@@ -257,8 +257,8 @@ class EditingMixin:
 
     # ----- the ruler's corner: [tempo BPM] [Time | Beats] -----
     def build_timeline_controls(self, cnt):
-        """The tempo (shown with Beats) and the Time | Beats switch, in the ruler's corner (grid columns
-        1 and 2; the track count is column 0)."""
+        """The tempo (always there) and the Time | Beats switch, in the ruler's corner (grid columns 1 and
+        2; the track count is column 0)."""
         r = 11 if theme.MODE == "lux" else 6
         self.tempo_box = ctk.CTkFrame(cnt, fg_color="transparent")
         self.tempo_var = tk.StringVar(value="120")
@@ -268,6 +268,8 @@ class EditingMixin:
         self.tempo_lbl = ctk.CTkLabel(self.tempo_box, text="BPM", font=font(11), text_color=MUTED)
         self.tempo_entry.pack(side="left", padx=(0, 4))
         self.tempo_lbl.pack(side="left")
+        self.tempo_box.grid(row=0, column=1)
+        self.tempo_var.set(self.tempo_text() if self.tempo_known() else "")
         self.tempo_entry.bind("<Return>", lambda e: (self.root.focus_set(), "break")[1])
         self.tempo_entry.bind("<Escape>", lambda e: (self.tempo_var.set(self.tempo_text()),
                                                      self.root.focus_set(), "break")[2])
@@ -339,7 +341,7 @@ class EditingMixin:
         if box is None:
             return
         if not box.winfo_manager():
-            box.grid(row=0, column=1, padx=(0, 0))
+            box.grid(row=0, column=1)
         try:
             typing = self.root.focus_get() is self.tempo_entry._entry
         except (KeyError, tk.TclError):

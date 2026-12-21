@@ -88,7 +88,7 @@ class MasterFader:
         c.coords(self.fill, self.FX - 6, y, self.FX + 6, self.BOTTOM)
         c.coords(self.cap, self.FX - 22, y - 12, self.FX + 22, y + 12)
         c.coords(self.cap_line, self.FX - 15, y, self.FX + 15, y)
-        self.db_lbl.configure(text="−∞ dB" if db == -math.inf else f"{db:+.1f} dB".replace("-", "−"))
+        self.db_lbl.configure(text=db_text(db))
         cb = getattr(self, "on_change", None)     # the Lux master slider follows
         if cb is not None:
             cb(self.pos)
@@ -262,3 +262,57 @@ def hover_hint(widget, text, delay=600):
     widget.bind("<Enter>", enter, add="+")
     widget.bind("<Leave>", hide, add="+")
     widget.bind("<ButtonPress>", hide, add="+")
+
+
+def db_text(db):
+    """The master level as shown: "+1.5 dB", "−12.0 dB", "−∞ dB"."""
+    return "−∞ dB" if db == -math.inf else f"{db:+.1f} dB".replace("-", "−")
+
+
+def hold_width(label, samples, pad=6):
+    """One width for a label, as wide as the widest of `samples` in its font: a number that changes
+    never makes its field, or anything beside it, move."""
+    f = label.cget("font")
+    try:
+        w = max(f.measure(s) for s in samples)        # CTkFont: pixels before display scaling
+    except AttributeError:
+        w = 9 * max(len(s) for s in samples)
+    label.configure(width=w + pad)
+    return label
+
+
+class TimeReadout(ctk.CTkFrame):
+    """"1:23 / 3:45" where the "/" never moves: the position stands right-aligned to its left and the
+    length to its right, each in a field as wide as its widest text (light numerals have digits of
+    different widths, so one label would twitch every second)."""
+
+    def __init__(self, master, font, text_color, samples=("00:00", "000.0"), **kw):
+        super().__init__(master, fg_color="transparent", **kw)
+        self.pos = ctk.CTkLabel(self, text="", font=font, text_color=text_color, anchor="e")
+        self.rest = ctk.CTkLabel(self, text="", font=font, text_color=text_color, anchor="w")
+        hold_width(self.pos, samples, pad=2)
+        hold_width(self.rest, [" / " + s for s in samples], pad=2)
+        self.pos.grid(row=0, column=0)
+        self.rest.grid(row=0, column=1)
+        self._text = ""
+
+    def configure(self, require_redraw=False, **kw):
+        if "text" in kw:
+            self._text = str(kw.pop("text"))
+            a, sep, b = self._text.partition(" / ")
+            self.pos.configure(text=a)
+            self.rest.configure(text=sep + b)
+        for k in ("text_color", "cursor"):
+            if k in kw:
+                v = kw.pop(k)
+                for w in (self.pos, self.rest):
+                    w.configure(**{k: v})
+        if kw or require_redraw:
+            super().configure(require_redraw=require_redraw, **kw)
+
+    def cget(self, key):
+        return self._text if key == "text" else super().cget(key)
+
+    def bind(self, sequence=None, command=None, add=True):
+        for w in (self.pos, self.rest):
+            w.bind(sequence, command, add=True)

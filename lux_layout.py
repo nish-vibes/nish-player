@@ -13,7 +13,7 @@ import engine
 import settings
 import theme
 from theme import *  # noqa: F401,F403
-from widgets import ForkSwitch, MasterFader, ctrl_reset, hover_hint
+from widgets import ForkSwitch, MasterFader, TimeReadout, ctrl_reset, hover_hint
 
 from lane import Lane
 
@@ -434,6 +434,7 @@ class LuxLayoutMixin:
         bar = ctk.CTkFrame(parent, fg_color=DECK, corner_radius=40, border_width=1, border_color=BORDER2)
         # under the tracks, at the left (the Speed & Pitch panel has the right side down to the bottom)
         bar.grid(row=2, column=0, sticky="w", pady=(16, 0))
+        self._pill = bar
         tr = ctk.CTkFrame(bar, fg_color="transparent")
         tr.pack(padx=(10, 28), pady=7)
         back = RoundButton(tr, text="", image=icon("back", TEXT, 16), width=44, height=44, corner_radius=22,
@@ -467,17 +468,19 @@ class LuxLayoutMixin:
                                      width=40, anchor="w")
         self.fade_val.pack(side="left")
         ctrl_reset(self.fade_slider, engine.LOOP_FADE, self.on_fade)
-        self.time_lbl = ctk.CTkLabel(tr, text="0:00 / 0:00", font=num_font(28), text_color=TEXT, anchor="w")
-        self.time_lbl.grid(row=0, column=4, padx=(16, 24))
+        self.time_lbl = TimeReadout(tr, num_font(28), TEXT)
+        self.time_lbl.configure(text="0:00 / 0:00")
+        self.time_lbl.grid(row=0, column=4, padx=(14, 20))
         # master volume (the hidden fader does the work, and its meters keep running)
         ctk.CTkFrame(tr, fg_color=SEPARATOR, width=1, height=32, corner_radius=0).grid(row=0, column=5,
                                                                                           padx=(0, 16))
-        label(tr, "Master").grid(row=0, column=6, padx=(0, 10))
+        self.master_lbl = label(tr, "Master")
+        self.master_lbl.grid(row=0, column=6, padx=(0, 10))
         self.master_slider = ctk.CTkSlider(tr, from_=0, to=1, width=110, height=16, command=self.fader.set_pos,
                                            progress_color=TEXT, button_color=TEXT,
                                            button_hover_color=ACCENT_STRONG, fg_color=BORDER2)
         self.master_slider.grid(row=0, column=7)
-        self.master_db = ctk.CTkLabel(tr, text="0.0 dB", font=font(12), text_color=MUTED, width=64, anchor="e")
+        self.master_db = ctk.CTkLabel(tr, text="0.0 dB", font=font(12), text_color=MUTED, anchor="e")
         self.master_db.grid(row=0, column=8)
 
         def follow(pos):
@@ -487,3 +490,42 @@ class LuxLayoutMixin:
         follow(self.fader.pos)
         ctrl_reset(self.master_slider, self.fader.pos, self.fader.set_pos)
         self._style_loop()
+        self._fit_job = None
+        if not getattr(self, "_fit_bound", False):         # (the window stays; its insides are rebuilt)
+            self._fit_bound = True
+            self.root.bind("<Configure>", lambda e: self._fit_soon(), add="+")
+        self._fit_soon()
+
+    def _fit_soon(self):
+        if getattr(self, "_fit_job", None) is None:
+            self._fit_job = self.root.after_idle(self._fit_transport)
+
+    def _fit_transport(self):
+        """A narrow window: the master slider gets shorter, then its MASTER label goes. Only resizing
+        the window does this; playing, looping and changing numbers never change the transport."""
+        self._fit_job = None
+        bar = getattr(self, "_pill", None)
+        if bar is None or not bar.winfo_exists():
+            return
+        sc = self.ruler_scale()
+        try:
+            avail = bar.master.grid_bbox(0, 2)[2] / sc
+        except (tk.TclError, TypeError):
+            return
+        lbl, sl = self.master_lbl, self.master_slider
+        shown = lbl.winfo_manager() == "grid"
+        lab_w = lbl.winfo_reqwidth() / sc + 10
+        rest = bar.winfo_reqwidth() / sc - sl.cget("width") - (lab_w if shown else 0)
+        room = avail - rest
+        if room >= 60 + lab_w:
+            want, show = min(110, room - lab_w), True
+        else:
+            want, show = max(40, min(110, room)), False
+        want = int(want)
+        if show != shown:
+            if show:
+                lbl.grid()
+            else:
+                lbl.grid_remove()
+        if want != sl.cget("width"):
+            sl.configure(width=want)

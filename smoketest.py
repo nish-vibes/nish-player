@@ -117,6 +117,7 @@ def run(app, out_dir):
         """Nothing outside the window or squeezed smaller than it wants to be, and nothing to scroll
         except the list of tracks."""
         import customtkinter as ctk
+        import tkinter as tk
         r = app.root
         r.update_idletasks()
         W, H = r.winfo_width(), r.winfo_height()
@@ -134,7 +135,14 @@ def run(app, out_dir):
                     continue
                 in_lanes = str(c).startswith(lanes)
                 name = f"{type(c).__name__} {str(c)[-40:]}"
-                if x + cw > W + 2 or x < -2:
+                par = c.master
+                cut = False
+                if not in_lanes and par is not r and not isinstance(par, tk.Canvas):     # inside its box?
+                    px, pw = par.winfo_rootx() - r.winfo_rootx(), par.winfo_width()
+                    cut = x + cw > px + pw + 2 or x < px - 2
+                if cut:
+                    bad.append(("cut off by its box", name, x, cw, px, pw))
+                elif x + cw > W + 2 or x < -2:
                     bad.append(("off the side", name, x, cw, W))
                 elif not in_lanes and (y + ch > H + 2):
                     bad.append(("below the window", name, y, ch, H))
@@ -149,6 +157,104 @@ def run(app, out_dir):
             if need > have + 2:
                 bad.append(("Speed & Pitch panel scrolls", need, have))
         log(f"{tag}: window {W}x{H}: {'everything fits' if not bad else bad[:8]}")
+        return bad
+
+    def layout_now():
+        """Where every visible widget is and how big (the tracks' inside included)."""
+        r = app.root
+        r.update_idletasks()
+        out = {}
+
+        import customtkinter as ctk
+        whole = (ctk.CTkLabel, ctk.CTkButton, ctk.CTkEntry, ctk.CTkSlider, ctk.CTkSwitch, ctk.CTkSegmentedButton)
+
+        def walk(w):
+            for c in w.winfo_children():
+                try:
+                    if not c.winfo_viewable() or c.winfo_manager() == "place":    # overlays: laid over
+                        continue
+                    out[str(c)] = (c.winfo_rootx(), c.winfo_rooty(), c.winfo_width(), c.winfo_height())
+                except Exception:
+                    continue
+                if not isinstance(c, whole):               # a field, not the text inside it
+                    walk(c)
+        walk(r)
+        return out
+
+    def steady(tag):
+        """Changing numbers, hovering and clicking moves nothing: every control keeps its place and size.
+        Returns what moved (a widget, the action, before and after)."""
+        import tkinter as tk
+        bad = []
+        names = {}
+        for attr in ("time_lbl", "speed_val", "pitch_val", "fine_val", "master_db", "fade_val", "tempo_entry",
+                     "loop_btn", "play_btn"):
+            w = getattr(app, attr, None)
+            if w is not None:
+                names[str(w)] = attr
+        lane = app.lanes[0]
+        for attr in ("vol_lbl", "remove_btn", "mute_btn", "solo_btn", "auto_btn", "name", "caption", "vol"):
+            names[str(getattr(lane, attr))] = "track " + attr
+
+        def label(k):
+            hit = max((n for n in names if k == n or k.startswith(n + ".")), key=len, default=None)
+            return names[hit] if hit else k[-50:]
+
+        def check(what, do, undo):
+            before = layout_now()
+            do()
+            after = layout_now()
+            undo()
+            moved = [(label(k), before[k], after[k]) for k in before if k in after and after[k] != before[k]]
+            gone = [label(k) for k in before if k not in after]
+            came = [label(k) for k in after if k not in before and not k.startswith(".!toplevel")]
+            if moved or gone or came:
+                bad.append((what, moved[:4], gone[:3], came[:3]))
+
+        def slider(s, fn, v, home):
+            return (lambda: (s.set(v), fn(v)), lambda: (s.set(home), fn(home)))
+
+        p0 = app.player.position()
+        check("hover a track", lambda: lane._set_hot(True), lambda: lane._set_hot(False))
+        if len(app.lanes) > 1:
+            check("select a track", lambda: app.select(app.lanes[1]), lambda: app.select(lane))
+        for v in (0.5, 0.75, 0.95, 1.25, 1.5):
+            check(f"speed {v}", *slider(app.speed_slider, app.on_speed, v, 1.0))
+        for v in (-6, -1, 1, 6):
+            check(f"pitch {v}", *slider(app.pitch_slider, app.on_pitch, v, 0))
+        for v in (-50, -7, 13, 50):
+            check(f"fine tune {v}", *slider(app.fine_slider, app.on_fine, v, 0))
+        home = app.fader.pos
+        for v in (0.0, 0.31, 0.62, 1.0):
+            check(f"master {v}", lambda v=v: app.fader.set_pos(v), lambda: app.fader.set_pos(home))
+        for v in (0, 7, 55):
+            check(f"track volume {v}", *slider(lane.vol, lane.on_volume, v, 100))
+        check("mute", lane.toggle_mute, lane.toggle_mute)
+        check("solo", lane.toggle_solo, lane.toggle_solo)
+        check("automation", lane.toggle_auto, lane.toggle_auto)
+        check("loop", app.toggle_loop, app.toggle_loop)
+        for v in (0.13, 0.5, 0.99):
+            check(f"time {v}", lambda v=v: app.seek(v), lambda: app.seek(p0))
+        check("playing", lambda: app._style_play(True), lambda: app._style_play(False))
+        b0, e0 = app.player.render_busy, app.player.render_error
+
+        def busy(n, err):
+            def do():
+                app.player.render_busy, app.player.render_error = n, err
+                app._update_busy()
+            return do
+        check("improving the sound", busy(1, None), busy(b0, e0))
+        check("sound error", busy(0, "x"), busy(b0, e0))
+        check("Auto 440 measuring", lambda: (setattr(app, "analysing", True), setattr(app, "auto", True),
+                                             app._style_fine()),
+              lambda: (setattr(app, "analysing", False), setattr(app, "auto", False), app._style_fine()))
+        mode = app.timeline
+        other = "time" if app.beats_on() else "beats"
+        check("time | beats", lambda: app.set_timeline(other), lambda: app.set_timeline(mode))
+        app.root.focus_set()
+        log(f"{tag} steady: {'nothing moves' if not bad else ''}")
+        for b in bad:
+            log(f"   MOVES: {b}")
         return bad
 
     def at_150():
@@ -202,6 +308,13 @@ def run(app, out_dir):
         assert labels == ["Drums", "Other", "Vocals"], labels
         assert app.song_lbl.cget("text") == "My Song", app.song_lbl.cget("text")
         log(f"ok: loaded 3 tracks {labels}, song name 'My Song'")
+        if os.environ.get("NISH_SMOKE_ONLY") == "steady":    # (a quick run of the steadiness check)
+            for mode in ("dark", "lux", "light"):
+                app.apply_theme(mode)
+                yield 1.0
+                steady(mode)
+            log("GUI SMOKETEST PASSED")
+            return
         if os.environ.get("NISH_SMOKE_ONLY") == "fit":       # (a quick run of the display-scaling check)
             yield from at_150()
             log("GUI SMOKETEST PASSED")
@@ -254,9 +367,12 @@ def run(app, out_dir):
         quiet = app.lanes[1]
         quiet._set_hot(False)
         if not quiet.selected and not quiet.track.auto_on:
-            assert str(quiet.remove_btn.cget("state")) == "disabled" and str(quiet.auto_btn.cget("state")) == "disabled"
+            assert not quiet.remove_btn.winfo_ismapped() and str(quiet.auto_btn.cget("state")) == "disabled"
         quiet._set_hot(True)
-        assert str(quiet.remove_btn.cget("state")) == "normal" and str(quiet.auto_btn.cget("state")) == "normal"
+        app.root.update_idletasks()
+        assert quiet.remove_btn.winfo_ismapped() and str(quiet.remove_btn.cget("state")) == "normal"
+        assert str(quiet.auto_btn.cget("state")) == "normal"
+        assert quiet.remove_btn.winfo_manager() == "place", "× is laid over the track, not in its layout"
         quiet._set_hot(False)
         log("ok: drop zone only while empty or dragging; A and × show on hover")
 
@@ -1023,7 +1139,14 @@ def run(app, out_dir):
         assert lane0.auto_btn.winfo_ismapped() and lane0.auto_btn.cget("state") == "normal"
         assert lane0.vol.winfo_ismapped() and lane0.caption.cget("text")
         assert lane0.vol.winfo_rootx() < lane0.canvas.winfo_rootx(), "volume left of the waveform"
-        assert lane0.remove_btn.winfo_rootx() < lane0.canvas.winfo_rootx(), "× left of the waveform"
+        lane0._set_hot(True)
+        app.root.update_idletasks()
+        assert lane0.remove_btn.winfo_ismapped(), "× shows on hover"
+        assert lane0.remove_btn.winfo_rootx() + lane0.remove_btn.winfo_width() <= lane0.canvas.winfo_rootx(), \
+            ("× left of the waveform", lane0.remove_btn.winfo_rootx(), lane0.remove_btn.winfo_width(),
+             lane0.canvas.winfo_rootx(), lane0.auto_btn.winfo_rootx(), lane0.auto_btn.winfo_width(),
+             lane0.head.winfo_rootx(), lane0.head.winfo_width())
+        lane0._set_hot(False)
         # track height: the card is the track height, and it follows the setting
         yield from probe_heights("Lux")
         lane0.toggle_mute()
@@ -1839,6 +1962,15 @@ def run(app, out_dir):
         app.apply_theme("dark")
         yield 0.6
         log("ok: Lux: Time | Beats, the tempo, BPM in the song header (with the speed), parts drawn")
+        section("steady: numbers changing, hovering and clicking move nothing")
+        moved = []
+        for mode in ("dark", "lux", "light"):
+            app.apply_theme(mode)
+            yield 1.0
+            moved += steady(mode)
+        app.apply_theme("dark")
+        yield 0.6
+        assert not moved, moved[:4]
         section("Windows display scaling 150 % and 125 %: everything on screen, nothing to scroll to")
         yield from at_150()
         app.clear_all()

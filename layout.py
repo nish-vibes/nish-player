@@ -9,7 +9,7 @@ import settings
 import theme
 from theme import *  # noqa: F401,F403
 from lane import Lane
-from widgets import ForkSwitch, MasterFader, ctrl_reset, hover_hint  # noqa: F401
+from widgets import ForkSwitch, MasterFader, ctrl_reset, db_text, hold_width, hover_hint  # noqa: F401
 
 
 class LayoutMixin:
@@ -31,7 +31,26 @@ class LayoutMixin:
             self._build_dropzone(main)
             self._build_tracks(main)
             self._build_master(main)
+        self._hold_numbers()
         self.bind_timeline(self.ruler, self.time_lbl)     # editing.py: time or bars
+
+    def _hold_numbers(self):
+        """Every number field keeps one width whatever it shows: nothing beside it moves."""
+        speeds = [i / 100 for i in range(50, 151, 5)]
+        if theme.MODE == "lux":
+            from lux_layout import lux_semis
+            hold_width(self.speed_val, [f"{round(s * 100)}%" for s in speeds])
+            hold_width(self.pitch_val, [lux_semis(n) for n in range(-6, 7)])
+        else:
+            hold_width(self.speed_val, [f"{s:.2f}×" for s in speeds])
+            hold_width(self.pitch_val, [f"{engine.fmt_semitones(n)} semitones".replace("-", "−") if n
+                                        else "0 semitones" for n in range(-6, 7)])
+        hold_width(self.fine_val, [cents_text(c) for c in range(-50, 51)] + ["…"])
+        levels = [db_text(fader_db(p / 100)) for p in range(101)]
+        hold_width(self.fader.db_lbl, levels)
+        db = getattr(self, "master_db", None)
+        if db is not None and db.winfo_exists():
+            hold_width(db, levels)
 
     def apply_theme(self, mode):
         """Switch dark/light/Lux: the window is rebuilt in the new colours; tracks, settings and
@@ -319,7 +338,10 @@ class LayoutMixin:
                                        border_color=BORDER2, border_width=1, text_color=BTN_TXT,
                                        command=self.reset_stretch)
         self.reset_btn.pack(side="left")
-        self.busy_lbl = ctk.CTkLabel(bottom, text="", font=font(12), text_color=ACCENT_SOFT, compound="left")
+        self.busy_lbl = ctk.CTkLabel(bottom, text="", font=font(12), text_color=ACCENT_SOFT, compound="left",
+                                     anchor="w")
+        hold_width(self.busy_lbl, ["Couldn't apply speed & pitch – see the log", "Tip: Ctrl+click a slider to reset it",
+                                   "  Improving sound quality…"], pad=24)       # (+ the spinner)
         self.busy_lbl.pack(side="left", padx=14)
 
         self.fader = MasterFader(self, body)
@@ -391,11 +413,8 @@ class LayoutMixin:
         else:
             self.fade_inner.place_forget()
         if theme.MODE == "lux":
-            # Lux: on = a peach button with an ink icon (peach means selected); the fade only while on
-            if on:
-                self.fade_box.grid()
-            else:
-                self.fade_box.grid_remove()
+            # Lux: on = a peach button with an ink icon (peach means selected); the fade shows only while
+            # on, in room the transport always keeps for it (nothing beside it moves)
             self.loop_btn.configure(fg_color=ACCENT if on else BTN, border_width=0,
                                     image=icon("loop", ACCENT_TXT if on else TEXT, 18),
                                     hover_color=ACCENT_HOVER if on else BTN_HOVER)

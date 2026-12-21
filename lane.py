@@ -23,6 +23,7 @@ class Lane:
     H_MIN, H_MAX, H_DEF, H_COMPACT = 44, 200, 92, 64   # one height for every lane; compact below 64
     LUX_HEAD_W = 452   # Lux: every control sits left of the waveform (name, volume, M, S, A, ×)
     LUX_INSET = 6      # Lux: the card's inner margin (keeps its round corners), part of the track height
+    X_GAP = 32         # the room after a track's last button where its × appears (laid over, on hover)
 
     def __init__(self, app, parent, track, colors):
         self.app, self.track = app, track
@@ -81,6 +82,8 @@ class Lane:
         self.solo_btn = ctk.CTkButton(head, text="S", width=30, height=28, corner_radius=6,
                                       font=font(12, "bold", True), command=self.toggle_solo)
         self.solo_btn.bind("<Control-Button-1>", lambda e: (self.app.solo_only(self), "break")[1])
+        # × is laid over the track, in the gap after its last button, only while the mouse is over the
+        # track (or it is selected): it never pushes anything aside
         self.remove_btn = ctk.CTkButton(head, text="", image=icon("close", DIM, 11), width=24, height=28,
                                         corner_radius=6,
                                         fg_color="transparent", hover_color=BTN_HOVER, text_color=DIM,
@@ -201,7 +204,7 @@ class Lane:
             self.dot.grid(row=1, column=1, padx=(4, 6), sticky="w")
             self.name.grid(row=1, column=2, sticky="ew", padx=(0, 6))
             if not compact:
-                self.caption.grid(row=2, column=2, sticky="nw", padx=(6, 0))
+                self.caption.grid(row=2, column=2, sticky="new", padx=(6, 0))    # (its own width: steady)
             size = 30 if compact else 34
             for b in (self.mute_btn, self.solo_btn, self.auto_btn):
                 b.configure(width=size, height=size, corner_radius=size // 2, border_width=0)
@@ -211,9 +214,9 @@ class Lane:
             self.volrow.grid(row=1, column=3, rowspan=2, padx=(4, 10))
             self.mute_btn.grid(row=1, column=4, rowspan=2, padx=(0, 6))
             self.solo_btn.grid(row=1, column=5, rowspan=2, padx=(0, 6))
-            self.auto_btn.grid(row=1, column=6, rowspan=2, padx=(0, 4))
-            self.remove_btn.grid(row=1, column=7, rowspan=2, padx=(0, 2))
+            self.auto_btn.grid(row=1, column=6, rowspan=2, padx=(0, self.X_GAP))   # (room for ×)
             self.refresh_volume_row()
+            self.refresh_buttons()
             return
         r = 1
         self.dot.grid(row=r, column=1, padx=(2, 4), sticky="w")
@@ -222,12 +225,12 @@ class Lane:
             self.v_btn.grid(row=r, column=3, padx=(0, 4))
             self.auto_btn.grid(row=r, column=4, padx=(0, 4))
         self.mute_btn.grid(row=r, column=5, padx=(0, 4))
-        self.solo_btn.grid(row=r, column=6, padx=(0, 4))
-        self.remove_btn.grid(row=r, column=7, padx=(0, 10))
+        self.solo_btn.grid(row=r, column=6, padx=(0, self.X_GAP + 2))       # (room for ×)
         if not compact:
             self.volrow.grid(row=2, column=1, columnspan=5, sticky="ew", padx=(4, 0), pady=(7, 0))
-            self.auto_btn.grid(row=2, column=6, padx=(0, 4), pady=(7, 0))
+            self.auto_btn.grid(row=2, column=6, padx=(0, self.X_GAP + 2), pady=(7, 0))
         self.refresh_volume_row()
+        self.refresh_buttons()
 
     def inner_h(self, h):
         """Lux: the card is the track height, so its inside is a little lower."""
@@ -433,8 +436,15 @@ class Lane:
         else:                       # hidden until the mouse is over the lane (keeps its place)
             self._cfg(self.auto_btn, fg_color=bg, border_color=bg, text_color=bg, hover_color=bg,
                       state="disabled", text_color_disabled=bg, border_width=bw)
-        self._cfg(self.remove_btn, image=("close", DIM if show else bg, 11), state="normal" if show else "disabled",
-                  hover_color=BTN_HOVER if show else bg)
+        if show:
+            self._cfg(self.remove_btn, image=("close", DIM, 11), state="normal", hover_color=BTN_HOVER)
+            last = self.auto_btn if self.lux else self.solo_btn
+            if last.winfo_manager() == "grid":
+                self.remove_btn.place(in_=last, relx=1.0, x=2, rely=0.5, anchor="w")
+                self.remove_btn.lift()
+        else:
+            self.remove_btn.place_forget()
+            self._cfg(self.remove_btn, state="disabled")
 
     def set_silent(self, silent):
         if silent != self.silent:
