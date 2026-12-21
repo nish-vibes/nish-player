@@ -1,11 +1,13 @@
 """Bars and beats on the timeline, and editing without touching the audio (part of App).
 
-Timeline: minutes and seconds, or bars and beats. A song analysed by Notbanken brings its beats (they
+Timeline: minutes and seconds, or bars and beats (the Time | Beats switch in the ruler's corner, a
+click on the time, or Ctrl+click on the ruler). A song analysed by Notbanken brings its beats (they
 are in its project), and then the timeline shows bars by itself; otherwise Beats uses a steady tempo.
 The tempo next to the track count can always be typed: a steady beat at that tempo (from the song's
 first bar, when it has beats); emptied, the song's own beats come back.
 
-Editing: trim a track from either edge, split it with Alt+click, remove a part (click it, Delete).
+Editing: trim a track from either edge, split it with Alt+click (Alt+click on a cut joins the parts
+again), remove a part (click it, Delete).
 All of it only changes which parts of a track are heard (engine.Track.segments): the audio is never
 changed and never moves on the timeline, so dragging an edge back out brings the audio back.
 Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, also a removed track.
@@ -15,9 +17,13 @@ import sys
 import tkinter as tk
 import traceback
 
+import customtkinter as ctk
+
 import beats
 import engine
+import theme
 from theme import *  # noqa: F401,F403
+from widgets import hover_hint
 
 MIN_PART = 0.02          # seconds: the shortest part a trim or a split leaves
 SNAP_PX = 6              # an edge this close to its neighbour (or the track's end) snaps onto it
@@ -133,7 +139,12 @@ class EditingMixin:
         return self._grid
 
     def toggle_timeline(self):
-        self.timeline = "time" if self.beats_on() else "beats"
+        self.set_timeline("time" if self.beats_on() else "beats")
+
+    def set_timeline(self, mode):
+        if mode == ("beats" if self.beats_on() else "time") and self.timeline != "auto":
+            return
+        self.timeline = mode
         self.timeline_changed()
         self._update_title()
 
@@ -141,8 +152,73 @@ class EditingMixin:
         if not hasattr(self, "ruler"):
             return
         self.refresh_tempo()
+        self.style_timeline_switch()
         self.draw_ruler()
         self._update_positions()
+        if hasattr(self, "_update_hero") and theme.MODE == "lux":
+            self._update_hero()
+
+    def song_bpm(self):
+        """The tempo at the Speed setting (tuning to A440 aside), or None when the song brings none and
+        the timeline shows time."""
+        if not (self.beats_on() or self.song_meta.get("beats") or self.song_meta.get("bpm")):
+            return None
+        return self.grid().bpm * getattr(self, "speed", 1.0)
+
+    # ----- the ruler's corner: [tempo BPM] [Time | Beats] -----
+    def build_timeline_controls(self, cnt):
+        """The tempo (shown with Beats) and the Time | Beats switch, in the ruler's corner (grid columns
+        1 and 2; the track count is column 0)."""
+        r = 11 if theme.MODE == "lux" else 6
+        self.tempo_box = ctk.CTkFrame(cnt, fg_color="transparent")
+        self.tempo_var = tk.StringVar(value="120")
+        self.tempo_entry = ctk.CTkEntry(self.tempo_box, textvariable=self.tempo_var, width=44, height=22,
+                                        font=font(11, mono=True), justify="right", border_width=1,
+                                        fg_color=FIELD, border_color=BORDER2, text_color=TEXT2, corner_radius=r)
+        self.tempo_lbl = ctk.CTkLabel(self.tempo_box, text="BPM", font=font(11), text_color=MUTED)
+        self.tempo_entry.pack(side="left", padx=(0, 4))
+        self.tempo_lbl.pack(side="left")
+        self.tempo_entry.bind("<Return>", lambda e: (self.root.focus_set(), "break")[1])
+        self.tempo_entry.bind("<Escape>", lambda e: (self.tempo_var.set(self.tempo_text()),
+                                                     self.root.focus_set(), "break")[2])
+        self.tempo_entry.bind("<FocusOut>", lambda e: self.apply_tempo())
+        hover_hint(self.tempo_entry, lambda: "The song's own beats. Type a tempo for a steady beat"
+                   if self.grid().from_song else
+                   "Tempo for bars and beats" + ("  ·  empty: the song's own beats" if self.song_meta.get("beats")
+                                                 else ""))
+        sw = ctk.CTkFrame(cnt, fg_color=BTN, corner_radius=r, border_width=0)
+        sw.grid(row=0, column=2, padx=(6, 6))
+        self.timeline_btns = {}
+        for key, text in (("time", "Time"), ("beats", "Beats")):
+            b = ctk.CTkButton(sw, text=text, width=40, height=20, corner_radius=r - 2, border_width=0,
+                              font=font(11), command=lambda k=key: self.set_timeline(k))
+            b.pack(side="left", padx=(2, 0) if key == "time" else (0, 2), pady=2)
+            self.timeline_btns[key] = b
+        hover_hint(self.timeline_btns["time"], "Minutes and seconds  ·  Ctrl+click the timeline to switch")
+        hover_hint(self.timeline_btns["beats"], "Bars and beats  ·  Ctrl+click the timeline to switch")
+        self.style_timeline_switch()
+
+    def style_timeline_switch(self):
+        btns = getattr(self, "timeline_btns", None)
+        if not btns:
+            return
+        on = "beats" if self.beats_on() else "time"
+        for key, b in btns.items():
+            try:
+                if key == on:
+                    b.configure(fg_color=ACCENT_SEL, hover_color=ACCENT_SEL_HOVER, text_color=ACCENT_STRONG)
+                else:
+                    b.configure(fg_color=BTN, hover_color=BTN_HOVER, text_color=MUTED)
+            except tk.TclError:
+                pass
+
+    def bind_timeline(self, ruler, readout):
+        """Ctrl+click on the ruler, or a click on the time, switches between time and bars."""
+        for k in ("<Control-Button-1>", "<Control-Double-Button-1>"):      # (two quick ones switch twice)
+            ruler.bind(k, lambda e: (self.toggle_timeline(), "break")[1])
+        readout.configure(cursor="hand2")
+        readout.bind("<Button-1>", lambda e: self.toggle_timeline())
+        hover_hint(readout, lambda: "Show minutes and seconds" if self.beats_on() else "Show bars and beats")
 
     def position_label(self, src):
         """A place on the timeline (samples of the tracks) as the timeline shows it."""
@@ -230,6 +306,16 @@ class EditingMixin:
             lane = self.lane_of(t)
             if lane is not None:
                 lane.draw_cuts()
+
+    def join_at(self, track, j):
+        """Alt+click on a cut: parts j and j+1 are one again (what was hidden between them is heard)."""
+        segs = list(track.segments)
+        if not 0 <= j < len(segs) - 1:
+            return False
+        after = segs[:j] + [(segs[j][0], segs[j + 1][1])] + segs[j + 2:]
+        self.set_parts(track, after)
+        self.record_parts(track, segs, after, "Join")
+        return True
 
     def split_at(self, track, src):
         """Alt+click: two parts where there was one, at exactly this place (samples of the track)."""
@@ -332,4 +418,8 @@ class EditingMixin:
         for lane in self.lanes:
             if w is lane.canvas:
                 lane.canvas.configure(cursor=self.scissors() if down else "hand2")
+                if down:
+                    lane.show_cut_hot(x - lane.canvas.winfo_rootx())
+            if not down:
+                lane.show_cut_hot(None)
         return None

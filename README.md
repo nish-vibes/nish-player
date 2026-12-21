@@ -20,13 +20,13 @@ click **More info → Run anyway**.
   Click a waveform to jump there.
 - **Rename tracks** by double-clicking the name (a single click selects the track). The file
   itself is never renamed; the app just remembers the name you gave it.
-- **Bars and beats**: click the time under the waveforms to switch the timeline between minutes and
-  seconds and bars and beats. A song analysed by Notbanken brings its own beats and shows bars by
-  itself. Type a tempo in the **BPM** box next to the track count for a steady beat (over a song's own
+- **Bars and beats**: the **Time | Beats** switch above the tracks (or **Ctrl+click** on the timeline, or
+  a click on the time) shows minutes and seconds or bars and beats. A song analysed by Notbanken brings
+  its own beats and shows bars by itself. Type a tempo in the **BPM** box next to the track count for a steady beat (over a song's own
   beats too, from its first bar); empty the box to get the song's beats back.
 - **Trim and split, without touching the audio**: drag a track's left or right edge inward to hide its
   beginning or end, and back out to bring it back. Hold **Alt** (the pointer becomes scissors) and click
-  a track to split it there; each part gets its own edges. Click a part and press **Delete** to silence
+  a track to split it there; each part gets its own edges. **Alt+click** on a cut joins the parts again. Click a part and press **Delete** to silence
   it. The audio files never change and nothing moves on the timeline: it only changes what you hear,
   also in exports, and it is saved with the project.
 - **Speed** (0.5×–1.5×) and **Pitch** (±6 semitones) for all tracks together, without one
@@ -112,8 +112,10 @@ click **More info → Run anyway**.
   Double-click the edge for the normal height.
 - **Export folder**: exports of a project go to its song folder. Otherwise they go to your
   Desktop until you pick another folder with **Change…**; that folder then becomes your default.
-- **Theme**: dark by default. The cogwheel menu has a **Theme** button that switches between dark
-  and light; the app remembers your choice.
+- **Theme**: dark by default. The cogwheel menu switches between **Dark**, **Light** and **Lux** (the
+  JAMM Lux look: the song in large type with its Length, BPM and Key, the tracks as cards, Speed and Pitch
+  beside them, the transport in one bar); the app remembers your choice. In Lux, click the key to set it
+  by hand; BPM and Key follow the Speed and Pitch settings.
 - **Updates** are always manual: the cogwheel in the top right shows your version and the version
   of its YouTube support, and has **Check for updates**. There are two kinds:
   - **App updates** (about 3 MB): new features, design changes and the latest YouTube support

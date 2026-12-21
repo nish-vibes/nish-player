@@ -377,6 +377,8 @@ class TracksMixin:
         return False
 
     def _put_back(self, index, track, colors):
+        if tuple(colors) not in [tuple(c) for c in TRACK_COLORS]:      # removed before a theme change
+            colors = TRACK_COLORS[index % len(TRACK_COLORS)]
         lane = Lane(self, self.lanes_box, track, colors)
         index = min(index, len(self.lanes))
         self.lanes.insert(index, lane)

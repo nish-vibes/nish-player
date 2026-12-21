@@ -114,7 +114,7 @@ class Lane:
         self.canvas.bind("<Double-Button-1>", self._double)
         self.canvas.bind("<Alt-Button-1>", self._split_click)       # the scissors
         self.canvas.bind("<Motion>", self._hover)
-        self.canvas.bind("<Leave>", lambda e: self._hide_tip())
+        self.canvas.bind("<Leave>", lambda e: (self._hide_tip(), self.canvas.delete("cuthot")))
         for w in (self.dot, volrow, self.vol_name, self.vol_lbl):
             w.bind("<Button-1>", lambda e: self.app.select(self))
         # drag the bottom edge of the header to resize all lanes
@@ -606,10 +606,34 @@ class Lane:
         x = self._x_of(shown)
         self.app.show_auto_tip(self, x, self.canvas.winfo_height() / 2, self.app.position_label(shown))
 
+    def _cut_at(self, x):
+        """The cut within reach of x, as j: parts j and j+1 meet there (or face each other)."""
+        for i, side in self._edges_at(x):
+            j = i if side == "b" else i - 1
+            if 0 <= j < len(self.track.segments) - 1:
+                return j
+        return None
+
+    def show_cut_hot(self, x):
+        """Alt over a cut: the cut lights up (Alt+click removes it)."""
+        c = self.canvas
+        c.delete("cuthot")
+        j = self._cut_at(x) if x is not None and self.bars else None
+        if j is None:
+            return False
+        h = c.winfo_height()
+        for p in {self.track.segments[j][1], self.track.segments[j + 1][0]}:
+            c.create_line(self._x_of(p), 0, self._x_of(p), h, fill=ACCENT, width=2, tags="cuthot")
+        return True
+
     def _split_click(self, e):
+        """Alt+click: split here; on a cut, the cut goes and the two parts are one again."""
         self.app.select(self)
-        if self.app.split_at(self.track, self._p_of(e.x)):
+        j = self._cut_at(e.x)
+        done = self.app.join_at(self.track, j) if j is not None else self.app.split_at(self.track, self._p_of(e.x))
+        if done:
             self.app.select_part(None)
+            self.show_cut_hot(e.x)
         return "break"
 
     # --- automation line ---
@@ -681,7 +705,9 @@ class Lane:
             return
         if editing.alt_held(e):
             c.configure(cursor=self.app.scissors())
+            self.show_cut_hot(e.x)
             return
+        c.delete("cuthot")
         if self._edges_at(e.x) and not (self.track.auto_on and self._point_at(e) is not None):
             c.configure(cursor="sb_h_double_arrow")
             self._hide_tip()

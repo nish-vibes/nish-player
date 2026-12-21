@@ -1595,6 +1595,65 @@ def run(app, out_dir):
             "the removed track comes back as it was"
         log("ok: trim from both edges and back, Alt+click splits (scissors), Delete removes a part, Ctrl+Z/Ctrl+Y; "
             "saved with the project; the audio is never changed")
+
+        # ----- Alt+click on a cut joins the parts again -----
+        lane = app.lanes[0]
+        t = lane.track
+        x0, x1 = lane._x_of(0), lane._x_of(n)
+        alt = editing.ALT_MASK
+        (a0, b0), (a1, b1) = t.segments                       # a gap between the two parts
+        assert app.split_at(t, 0.2 * n) and len(t.segments) == 3
+        lane._hover(Ev(lane._x_of(0.2 * n), state=alt))
+        assert lane.canvas.find_withtag("cuthot"), "Alt over a cut lights it up"
+        lane._hover(Ev(lane._x_of(0.3 * n), state=alt))
+        assert not lane.canvas.find_withtag("cuthot")
+        lane._split_click(Ev(lane._x_of(0.2 * n), state=alt))  # on the cut: joined
+        assert t.segments == [(a0, b0), (a1, b1)], t.segments
+        lane._split_click(Ev(lane._x_of(b0), state=alt))       # on a cut with a gap: one part, the gap heard
+        assert t.segments == [(a0, b1)] and t.cut(np.array([0.45 * n]))[0] == 1, t.segments
+        assert app.history[-1][-1] == "Join"
+        app.undo()
+        assert t.segments == [(a0, b0), (a1, b1)]
+        log("ok: Alt+click on a cut joins the parts (also across a gap), undo splits them again")
+
+        # ----- the Time | Beats switch, and Ctrl+click on the ruler -----
+        assert app.beats_on()
+        app.timeline_btns["time"].invoke()
+        assert not app.beats_on() and ":" in app.time_lbl.cget("text")
+        app.timeline_btns["beats"].invoke()
+        app.root.update_idletasks()
+        assert app.beats_on() and app.tempo_box.winfo_ismapped()
+        app.seek(0.25)
+        app.ruler.event_generate("<Control-Button-1>", x=40, y=10)
+        yield 0.1
+        assert not app.beats_on(), "Ctrl+click on the ruler shows time"
+        assert abs(app.player.position() - 0.25) < 0.02, "Ctrl+click on the ruler moved the playhead"
+        app.ruler.event_generate("<Control-Button-1>", x=40, y=10)
+        app.ruler.event_generate("<ButtonRelease-1>", x=40, y=10)
+        yield 0.1
+        assert app.beats_on() and abs(app.player.position() - 0.25) < 0.02
+        log("ok: Time | Beats switch in the ruler's corner; Ctrl+click on the ruler switches too")
+
+        # ----- the same in the Lux look -----
+        app.apply_theme("lux")
+        yield 0.8
+        lane = app.lanes[0]
+        assert lane.track is t and lane.heard and not all(lane.heard), "the parts are drawn in Lux too"
+        assert app.timeline_btns["beats"].winfo_ismapped() and app.tempo_box.winfo_ismapped()
+        assert app._hero.get("BPM") == "120", app._hero
+        app.speed_slider.set(1.1)
+        app.on_speed(1.1)
+        yield 0.2
+        assert app._hero["BPM"] == "132", app._hero                # the tempo you hear
+        shot("14-lux-beats")
+        app.timeline_btns["time"].invoke()
+        app.root.update_idletasks()
+        assert not app.tempo_box.winfo_ismapped()
+        app.speed_slider.set(1.0)
+        app.on_speed(1.0)
+        app.apply_theme("dark")
+        yield 0.6
+        log("ok: Lux: Time | Beats, the tempo, BPM in the song header (with the speed), parts drawn")
         app.clear_all()
         yield 0.2
         log("GUI SMOKETEST PASSED")

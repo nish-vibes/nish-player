@@ -42,6 +42,12 @@ def glow_image(w, h):
     x = (np.arange(sw)[None, :] / sw - 0.12) / 0.6
     y = (np.arange(sh)[:, None] / sh) / 1.4
     k = np.clip(1 - np.sqrt(x * x + y * y), 0, 1) ** 1.6 * 0.20
+
+    def ease(t):                                    # 0 -> 1, smooth at both ends
+        t = np.clip(t, 0, 1)
+        return t * t * (3 - 2 * t)
+    # no hard edges: the light fades out before the bottom and fades in from the left edge
+    k = k * ease((1 - np.arange(sh)[:, None] / sh) / 0.45) * ease(np.arange(sw)[None, :] / sw / 0.05 + 0.15)
     bg = np.array([0x0d, 0x0d, 0x0d], float)
     glow = np.array([0xfe, 0x8b, 0x48], float)
     img = (bg + (glow - bg) * k[..., None]).astype("uint8")
@@ -192,7 +198,9 @@ class LuxLayoutMixin:
         c.create_text(0, 92, text=v["title"], anchor="w", fill=TEXT, font=(disp, 34, "bold"))
         c.create_text(0, 136, text=v["artist"], anchor="w", fill=TEXT2, font=(theme.UI, 12))
         x = w
-        for key in ("Key", "Length"):                  # laid out from the right: Length | Key
+        for key in ("Key", "BPM", "Length"):           # laid out from the right: Length | BPM | Key
+            if not v.get(key):
+                continue
             # the key can be set by hand: click it
             text = v[key] + ("  ▾" if key == "Key" and getattr(self, "lanes", None) else "")
             val_w = c.tk.call("font", "measure", (theme.lux_numeral_family(), 22), text)
@@ -226,7 +234,10 @@ class LuxLayoutMixin:
             v["kicker"] = f"NOW PLAYING  ·  {n} TRACK{'S' if n > 1 else ''}"
             v["title"], v["artist"] = title or "Untitled", artist
             v["Length"] = fmt_time(self.player.length() / engine.SR) if self.player.length() else "–"
+            bpm = self.song_bpm()          # as it sounds: with the speed, like the key follows the pitch
+            v["BPM"] = (f"{bpm:.0f}" if abs(bpm - round(bpm)) < 0.05 else f"{bpm:.1f}") if bpm else ""
         else:
+            v["BPM"] = ""
             v.update(kicker="NO TRACKS YET", title="Drop a song to begin",
                      artist="Or click Split song to get one from YouTube.", Length="–")
         v["Key"] = self._lux_key()
@@ -314,8 +325,9 @@ class LuxLayoutMixin:
         self.count_lbl.grid(row=0, column=0, sticky="w")
         self.compact_btn = ctk.CTkButton(cnt, text="", width=28, height=24, corner_radius=12, border_width=0,
                                          command=self.toggle_compact)
-        self.compact_btn.grid(row=0, column=1, padx=(0, 4))
+        self.compact_btn.grid(row=0, column=3, padx=(0, 4))
         self._style_compact()
+        self.build_timeline_controls(cnt)      # [tempo BPM] [Time | Beats]
         self.ruler = tk.Canvas(ruler, height=30, bg=BG, highlightthickness=0, cursor="xterm")
         self.ruler.grid(row=0, column=1, sticky="ew", padx=(0, Lane.LUX_INSET + 8))
         self.ruler.bind("<Configure>", lambda e: self.draw_ruler())

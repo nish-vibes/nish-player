@@ -19,16 +19,18 @@ class LayoutMixin:
     def _build_ui(self):
         self.hero_title = None                   # (the Lux window's song header)
         if theme.MODE == "lux":
-            return self._build_ui_lux()          # lux_layout.py: the JAMM Lux mockup's window
-        self.root.configure(fg_color=BG)
-        self._build_header()
-        main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
-        main.grid(row=1, column=0, sticky="nsew", padx=24, pady=(16, 18))
-        main.grid_columnconfigure(0, weight=1)
-        main.grid_rowconfigure(1, weight=1)
-        self._build_dropzone(main)
-        self._build_tracks(main)
-        self._build_master(main)
+            self._build_ui_lux()                 # lux_layout.py: the JAMM Lux mockup's window
+        else:
+            self.root.configure(fg_color=BG)
+            self._build_header()
+            main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
+            main.grid(row=1, column=0, sticky="nsew", padx=24, pady=(16, 18))
+            main.grid_columnconfigure(0, weight=1)
+            main.grid_rowconfigure(1, weight=1)
+            self._build_dropzone(main)
+            self._build_tracks(main)
+            self._build_master(main)
+        self.bind_timeline(self.ruler, self.time_lbl)     # editing.py: time or bars
 
     def apply_theme(self, mode):
         """Switch dark/light/Lux: the window is rebuilt in the new colours; tracks, settings and
@@ -81,6 +83,7 @@ class LayoutMixin:
         self.refresh_all()
         self.refresh_lanes()
         self.refresh_region()
+        self.timeline_changed()
         if sel is not None and sel < len(self.lanes):
             self.select(self.lanes[sel])
         self._update_busy()
@@ -186,24 +189,8 @@ class LayoutMixin:
         self.count_lbl.grid(row=0, column=0, sticky="w")
         self.compact_btn = ctk.CTkButton(cnt, text="", width=28, height=22, corner_radius=6, border_width=1,
                                          command=self.toggle_compact)
-        self.compact_btn.grid(row=0, column=2, padx=(0, 4))
-        # Beats: the tempo (typed in when the song brings no beats of its own)
-        self.tempo_box = ctk.CTkFrame(cnt, fg_color="transparent")
-        self.tempo_var = tk.StringVar(value="120")
-        self.tempo_entry = ctk.CTkEntry(self.tempo_box, textvariable=self.tempo_var, width=44, height=22,
-                                        font=font(11, mono=True), justify="right", border_width=1,
-                                        fg_color=FIELD, border_color=BORDER2, text_color=TEXT2, corner_radius=6)
-        self.tempo_lbl = ctk.CTkLabel(self.tempo_box, text="BPM", font=font(11), text_color=MUTED)
-        self.tempo_entry.pack(side="left", padx=(0, 4))
-        self.tempo_lbl.pack(side="left")
-        self.tempo_entry.bind("<Return>", lambda e: (self.root.focus_set(), "break")[1])
-        self.tempo_entry.bind("<Escape>", lambda e: (self.tempo_var.set(f"{self.grid().bpm:.0f}"),
-                                                     self.root.focus_set(), "break")[2])
-        self.tempo_entry.bind("<FocusOut>", lambda e: self.apply_tempo())
-        hover_hint(self.tempo_entry, lambda: "The song's own beats. Type a tempo for a steady beat"
-                   if self.grid().from_song else
-                   "Tempo for bars and beats" + ("  ·  empty: the song's own beats" if self.song_meta.get("beats")
-                                                 else ""))
+        self.compact_btn.grid(row=0, column=3, padx=(0, 4))
+        self.build_timeline_controls(cnt)      # [tempo BPM] [Time | Beats]
         self._style_compact()
         self.ruler = tk.Canvas(ruler, height=30, bg=LANE_BG, highlightthickness=0, cursor="xterm")
         self.ruler.grid(row=0, column=1, sticky="ew")
@@ -244,9 +231,6 @@ class LayoutMixin:
         self.time_lbl = ctk.CTkLabel(tr, text="0:00 / 0:00", font=font(15, mono=True), text_color=TEXT2,
                                      width=150, anchor="e")
         self.time_lbl.grid(row=0, column=0, padx=(0, 18))
-        self.time_lbl.configure(cursor="hand2")
-        self.time_lbl.bind("<Button-1>", lambda e: self.toggle_timeline())
-        hover_hint(self.time_lbl, lambda: "Show minutes and seconds" if self.beats_on() else "Show bars and beats")
         back = RoundButton(tr, text="", image=icon("back", TEXT2, 16), width=44, height=44, corner_radius=22,
                            fg_color=BTN, hover_color=BTN_HOVER, border_color=BORDER2, border_width=1,
                            text_color=TEXT2, command=lambda: self.seek(0))
