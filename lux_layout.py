@@ -5,6 +5,7 @@ rounded cards with the speed & pitch panel beside them, and the transport in one
 Only used in the Lux theme; Dark and Light keep layout.py's window. It builds the same widgets
 under the same names (speed_slider, play_btn, lanes_box, fader, ...), so everything else works as is.
 """
+import re
 import tkinter as tk
 
 import customtkinter as ctk
@@ -368,6 +369,7 @@ class LuxLayoutMixin:
         p = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=20, width=340)
         # beside the tracks and the transport, down to the bottom: room for all of it at 150 % scaling
         p.grid(row=1, column=1, rowspan=2, sticky="ns", padx=(24, 0), pady=(6 if short else 40, 0))
+        self._tune_panel = p
         p.grid_propagate(False)
         p.pack_propagate(False)
         # scrolls only when the window is made smaller than the screen allows for
@@ -491,26 +493,42 @@ class LuxLayoutMixin:
         ctrl_reset(self.master_slider, self.fader.pos, self.fader.set_pos)
         self._style_loop()
         self._fit_job = None
+        self._fit_n = 0
         if not getattr(self, "_fit_bound", False):         # (the window stays; its insides are rebuilt)
             self._fit_bound = True
-            self.root.bind("<Configure>", lambda e: self._fit_soon(), add="+")
+            self.root.bind("<Configure>", self._fit_soon, add="+")
         self._fit_soon()
 
-    def _fit_soon(self):
+    def _fit_soon(self, e=None):
+        if e is not None and e.widget is self.root and e.width != getattr(self, "_fit_w", None):
+            self._fit_w = e.width
+            self._fit_n = 0          # a new window width: the transport may adjust again
         if getattr(self, "_fit_job", None) is None:
             self._fit_job = self.root.after_idle(self._fit_transport)
 
     def _fit_transport(self):
         """A narrow window: the master slider gets shorter, then its MASTER label goes. Only resizing
         the window does this; playing, looping and changing numbers never change the transport."""
-        self._fit_job = None
         bar = getattr(self, "_pill", None)
-        if bar is None or not bar.winfo_exists():
+        tune = getattr(self, "_tune_panel", None)
+        if bar is None or tune is None or not bar.winfo_exists():
+            self._fit_job = None
             return
-        sc = self.ruler_scale()
+        self._fit_job = "busy"           # (no second fit is queued while this one measures)
         try:
-            avail = bar.master.grid_bbox(0, 2)[2] / sc
-        except (tk.TclError, TypeError):
+            bar.update_idletasks()       # the sizes after the last change, not before it
+        finally:
+            self._fit_job = None
+        sc = self.ruler_scale()
+
+        def pad_x(w):                    # both sides ("32" means 32 left and 32 right)
+            v = [float(x) for x in re.findall(r"[\d.]+", str(w.grid_info().get("padx", 0)))]
+            return 2 * v[0] if len(v) == 1 else sum(v)
+        try:
+            # The room under the tracks comes from the window: its width less the margins and the Speed &
+            # Pitch panel. (The pill's own grid column grows with the pill, so it can't be the measure.)
+            avail = (self.root.winfo_width() - pad_x(bar.master) - tune.winfo_reqwidth() - pad_x(tune)) / sc
+        except (tk.TclError, TypeError, ValueError):
             return
         lbl, sl = self.master_lbl, self.master_slider
         shown = lbl.winfo_manager() == "grid"
@@ -522,6 +540,13 @@ class LuxLayoutMixin:
         else:
             want, show = max(40, min(110, room)), False
         want = int(want)
+        if show == shown and want == sl.cget("width"):
+            return
+        # At most a few adjustments per window width: a size read before Tk has laid the pill out again
+        # must not make the slider flip back and forth for ever (each change fires <Configure> again).
+        if self._fit_n >= 4:
+            return
+        self._fit_n += 1
         if show != shown:
             if show:
                 lbl.grid()
