@@ -52,8 +52,10 @@ def main():
     assert theme.MODE == "lux" and theme.BG == "#0d0d0d" and theme.ACTION == "#fe8b48" and theme.ACCENT == "#ffd2b4"
     assert theme.TEXT2 == theme.PALETTE["TEXT2"][0] or theme.TEXT2 == theme.LUX["TEXT2"]
     assert theme.GREEN == theme.PALETTE["GREEN"][0]          # not overridden: the dark value
-    theme.set_mode("nonsense")
+    theme.set_mode("dark")
     assert theme.MODE == "dark" and theme.ACTION == theme.PALETTE["ACCENT"][0]
+    theme.set_mode("nonsense")                               # unknown: Lux, the default look
+    assert theme.MODE == "lux" and theme.ACTION == "#fe8b48"
     ok("Lux: JAMM Lux colours over the dark palette; Play and Export in orange, selected in peach")
 
     # every UPPER_CASE name a module takes from "from theme import *" exists in theme
