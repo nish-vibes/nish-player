@@ -72,8 +72,8 @@ class SpeedPitchMixin:
                      anchor="w").pack(fill="x", padx=24)
         ok = ToolButton(win, "OK", win.destroy, height=36, width=90, primary=True)
         ok.pack(anchor="e", padx=24, pady=(16, 18))
-        win.bind("<Return>", lambda e: win.destroy())
-        win.bind("<Escape>", lambda e: win.destroy())
+        win.bind("<Return>", lambda e: (win.destroy(), "break")[1])
+        win.bind("<Escape>", lambda e: (win.destroy(), "break")[1])
         win.after(100, lambda: (win.grab_set(), ok.focus_set()) if win.winfo_exists() else None)
 
     def ask_choice(self, title, text, buttons, on_pick):

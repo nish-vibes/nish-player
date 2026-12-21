@@ -18,8 +18,8 @@ click **More info → Run anyway**.
 - **Drag and drop** audio files (WAV, FLAC, MP3, M4A, OGG, …) or a whole folder onto the window.
 - **One lane per track** with a waveform, a shared playhead, **M**ute, **S**olo and volume.
   Click a waveform to jump there.
-- **Rename tracks** by clicking the name. The file itself is never renamed; the app just
-  remembers the name you gave it.
+- **Rename tracks** by double-clicking the name (a single click selects the track). The file
+  itself is never renamed; the app just remembers the name you gave it.
 - **Speed** (0.5×–1.5×) and **Pitch** (±6 semitones) for all tracks together, without one
   changing the other. You hear the change straight away while you drag; a moment after you
   let go, a high-quality version (Rubber Band) takes over seamlessly at the same spot.
@@ -122,7 +122,7 @@ click **More info → Run anyway**.
   `%LOCALAPPDATA%\NiSH Player` and are never touched. If YouTube downloads fail five times on
   one day, the cogwheel turns amber and suggests checking for an update.
 
-Keyboard: **Space** play/pause, **Home** back to the start, **Ctrl+S** save the project,
+Keyboard: **Space** play/pause, **Enter** (or **Home**) back to the start, **Ctrl+S** save the project,
 **S** / **M** solo / mute the selected track (**Ctrl+click** on S: solo only that track), **L** loop on/off,
 **Ctrl+Z** brings back a track you just removed (also **Undo** in the notice that appears). Buttons show
 their shortcut when you rest the mouse on them; a track's **A** and **×** show while the mouse is over it.

@@ -131,7 +131,8 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             root.bind_all(f"<KeyPress-{k}>", lambda e: self._selected_key(Lane.toggle_mute))
         for k in ("l", "L"):
             root.bind_all(f"<KeyPress-{k}>", lambda e: None if self._typing() else (self.toggle_loop(), "break")[1])
-        root.bind_all("<Home>", lambda e: None if self._typing() else self.seek(0))
+        for k in ("<Return>", "<KP_Enter>", "<Home>"):
+            root.bind_all(k, self._on_start)
         root.bind_all("<Control-z>", lambda e: None if self._typing() else
                       ("break" if self.undo_remove() else None))
         root.bind_all("<Control-s>", lambda e: (self.save_project(), "break")[1])
@@ -172,16 +173,44 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
         except (KeyError, tk.TclError):
             return False
 
-    def _on_space(self, e):
+    def _keys_here(self, e):
+        """Space and Enter belong to the player: not while typing in a field, and not in a dialog
+        (there Enter is its OK)."""
         if self._typing():
+            return False
+        try:
+            return str(e.widget.winfo_toplevel()) == str(self.root)
+        except (AttributeError, KeyError, tk.TclError):
+            return False
+
+    def _on_space(self, e):
+        if not self._keys_here(e):
             return None
         self.toggle_play()
         return "break"
+
+    def _on_start(self, e):
+        """Enter (or Home): the playhead back to the start of the timeline."""
+        if not self._keys_here(e):
+            return None
+        self.seek(0)
+        return "break"
+
+    def _drop_hidden_focus(self):
+        """A text field that was hidden (a closed popover) gives the keyboard back to the window,
+        or it would get the spaces meant for Play."""
+        try:
+            w = self.root.focus_get()
+            if isinstance(w, tk.Entry) and not w.winfo_viewable():
+                self.root.focus_set()
+        except (KeyError, tk.TclError):
+            pass
 
     # ----- loop -----
     def _tick(self):
         try:
             self._collect_garbage()
+            self._drop_hidden_focus()
             self._handle_events()
             self._split_button_tick()
             if self.player.render_busy > 0:

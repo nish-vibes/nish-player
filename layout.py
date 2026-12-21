@@ -228,7 +228,7 @@ class LayoutMixin:
                            fg_color=BTN, hover_color=BTN_HOVER, border_color=BORDER2, border_width=1,
                            text_color=TEXT2, command=lambda: self.seek(0))
         back.grid(row=0, column=1, padx=9)
-        hover_hint(back, "Back to the start  ·  Home")
+        hover_hint(back, "Back to the start  ·  Enter")
         # Play sits in a ring that lights up while playing (round buttons: see theme.RoundButton)
         self.play_ring = self._ring(tr, 72)
         self.play_ring.grid(row=0, column=2, padx=4)

@@ -52,8 +52,15 @@ class Lane:
         self.name.bind("<FocusIn>", lambda e: (self.app.select(self),
                                                self.name.configure(border_color=ACCENT, fg_color=FIELD)))
         self.name.bind("<FocusOut>", lambda e: self._commit_name())
-        self.name.bind("<Return>", lambda e: self.app.root.focus_set())
-        self.name.bind("<Escape>", lambda e: (self.name_var.set(self.track.label), self.app.root.focus_set()))
+        self.name.bind("<Return>", lambda e: (self.app.root.focus_set(), "break")[1])
+        self.name.bind("<Escape>", lambda e: (self.name_var.set(self.track.label), self.app.root.focus_set(),
+                                              "break")[2])
+        # a click on the name selects the track and leaves the keys to the player (Space plays);
+        # a double-click renames it
+        self.name._entry.bind("<Button-1>", self._name_click)
+        self.name._entry.bind("<B1-Motion>", lambda e: None if self._renaming() else "break")
+        self.name._entry.bind("<Double-Button-1>", self._name_edit)
+        hover_hint(self.name, lambda: None if self._renaming() else "Double-click to rename")
         self.v_btn = ctk.CTkButton(head, text="V", width=30, height=28, corner_radius=6, border_width=1,
                                    font=font(12, "bold", True), command=lambda: self.app.toggle_vol_pop(self))
         self.auto_btn = ctk.CTkButton(head, text="A", width=30, height=28, corner_radius=6, border_width=1,
@@ -204,6 +211,27 @@ class Lane:
             self.app.set_track_height(Lane.H_DEF, save=True)
 
     # --- controls ---
+    def _renaming(self):
+        try:
+            return self.app.root.focus_get() is self.name._entry
+        except (KeyError, tk.TclError):
+            return False
+
+    def _name_click(self, e):
+        if self._renaming():
+            return None                     # the click places the cursor
+        self.app._click_anywhere(e)         # closes the volume popover ("break" keeps it from running)
+        self.app.root.focus_set()           # another track's name being edited is saved
+        self.app.select(self)
+        return "break"
+
+    def _name_edit(self, e):
+        entry = self.name._entry
+        entry.focus_set()
+        entry.select_range(0, "end")
+        entry.icursor("end")
+        return "break"
+
     def _commit_name(self):
         bg = SELECTED if self.selected else LANE_BG
         self.name.configure(border_color=bg, fg_color=bg)

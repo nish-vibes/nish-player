@@ -1315,6 +1315,52 @@ def run(app, out_dir):
         if app.player.stream is not None:
             assert app.player.playing != playing0, "space plays"
         log("ok: space bar plays after typing in a field and clicking elsewhere, or closing a popover")
+
+        def key(k, w=None):                 # as typed: to the widget that has the keyboard
+            (w or app.root.focus_get() or app.root).event_generate(k)
+
+        def at(frac, what):
+            assert abs(app.player.position() - frac) < 0.05, f"{what}: {app.player.position():.3f}"
+        if app.player.playing:                # paused, so the playhead stays where it is put
+            app.toggle_play()
+        # a click on a track name selects the track; Space and Enter stay with the player
+        lane1 = app.lanes[0]
+        name = lane1.name._entry
+        name.event_generate("<ButtonPress-1>", x=6, y=6)
+        name.event_generate("<ButtonRelease-1>", x=6, y=6)
+        yield 0.2
+        assert app.selected is lane1 and not app._typing(), "a click on a track name took the keyboard"
+        playing0 = app.player.playing
+        key("<space>")
+        yield 0.2
+        if app.player.stream is not None:
+            assert app.player.playing != playing0, "space plays after a click on a track name"
+            key("<space>")
+            yield 0.2
+        app.seek(0.5)
+        key("<Return>")
+        yield 0.1
+        at(0, "Enter goes back to the start")
+        # (Windows gives the number pad's Enter as Return)
+        # a double-click renames: then Space types, and Enter saves the name without moving the playhead
+        lane1._name_edit(None)
+        yield 0.1
+        assert app._typing() and app.root.focus_get() is name
+        app.seek(0.5)
+        playing0 = app.player.playing
+        key("<space>")
+        key("<Return>")
+        yield 0.2
+        assert app.player.playing == playing0 and not app._typing(), "typing a name played or kept the keyboard"
+        at(0.5, "Enter in a track name moved the playhead")
+        # in a message box Enter is its OK
+        app.show_alert("Smoke", "Enter closes this.")
+        yield 0.4
+        key("<Return>", app.alert_win)
+        yield 0.2
+        assert not app.alert_win.winfo_exists()
+        at(0.5, "Enter in a message box moved the playhead")
+        log("ok: a click on a track name selects it (double-click renames); Space plays, Enter goes back to the start")
         pop.cancel_or_back()
         app.clear_all()
         yield 0.2
