@@ -293,6 +293,17 @@ def run(app, out_dir):
 
     def steps():
         root = app.root
+        import json
+        import theme
+        try:
+            saved = json.loads((engine.DATA_DIR / "settings.json").read_text(encoding="utf-8")).get("theme")
+        except (OSError, ValueError):
+            saved = None
+        assert theme.MODE == (saved or "lux"), (theme.MODE, saved)      # JAMM Lux unless picked otherwise
+        log(f"ok: opens in {theme.MODE} ({'saved' if saved else 'the default'})")
+        if theme.MODE != "dark":
+            app.apply_theme("dark")                 # (these checks start in Dark; Light and Lux come later)
+            yield 0.8
         log(f"window up, drag-and-drop: {app.dnd}, audio device: "
             f"{'yes' if app.player.stream else 'none (' + str(app.player.device_error) + ')'}")
         shot("0-empty")
@@ -1059,9 +1070,8 @@ def run(app, out_dir):
                 ("inside (x)", f.winfo_x(), f.winfo_width(), r.winfo_width())
             get().close()
             yield 0.2
-        section("theme: dark by default, switched in the cog menu, remembered; window rebuilt in place")
-        import theme
-        assert theme.MODE == "dark" and settings.get("theme", "dark") == "dark"
+        section("theme: switched in the cog menu, remembered; window rebuilt in place")
+        assert theme.MODE == "dark" and settings.get("theme") == "dark"
         n_lanes = len(app.lanes)
         vols = [round(l.track.volume, 3) for l in app.lanes]
         speed = app.speed
@@ -1210,7 +1220,7 @@ def run(app, out_dir):
         yield 0.6
         assert theme.MODE == "dark" and settings.get("theme") == "dark" and len(app.lanes) == n_lanes
         assert app.play_btn.cget("fg_color") == theme.PALETTE["ACCENT"][0] and app.hero_title is None
-        log("ok: theme switch in the cog menu: dark (default) -> light -> Lux -> dark, remembered, tracks kept")
+        log("ok: theme switch in the cog menu: dark -> light -> Lux -> dark, remembered, tracks kept")
 
         section("loop area: drag on the timeline, loop button, export only the area, double-click clears")
         rc = app.ruler

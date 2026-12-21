@@ -55,7 +55,7 @@ class LayoutMixin:
     def apply_theme(self, mode):
         """Switch dark/light/Lux: the window is rebuilt in the new colours; tracks, settings and
         playback carry on untouched. Remembered for next time."""
-        mode = mode if mode in theme.MODES else "dark"
+        mode = mode if mode in theme.MODES else "lux"
         settings.put("theme", mode)
         if mode == theme.MODE:
             return

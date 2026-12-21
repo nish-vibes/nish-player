@@ -159,7 +159,7 @@ def is_light():
 def set_mode(mode):
     """Switch every colour to the dark, light or Lux palette (also in modules that copied the names)."""
     global MODE
-    MODE = mode if mode in MODES else "dark"
+    MODE = mode if mode in MODES else "lux"
     vals = _values(MODE)
     g = globals()
     g.update(vals)

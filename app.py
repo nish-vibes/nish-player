@@ -557,7 +557,7 @@ def run_gui(files=(), smoketest_dir=None):
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("nish.player")
         except Exception:
             pass
-    theme.set_mode(settings.get("theme", "dark"))     # dark unless the user picked light
+    theme.set_mode(settings.get("theme", "lux"))      # JAMM Lux unless the user picked dark or light
     gc.disable()        # garbage is collected on the main thread only (App._collect_garbage)
     root = make_root()
     app = App(root)

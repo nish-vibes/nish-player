@@ -117,7 +117,7 @@ click **More info → Run anyway**.
   Double-click the edge for the normal height.
 - **Export folder**: exports of a project go to its song folder. Otherwise they go to your
   Desktop until you pick another folder with **Change…**; that folder then becomes your default.
-- **Theme**: dark by default. The cogwheel menu switches between **Dark**, **Light** and **Lux** (the
+- **Theme**: Lux by default. The cogwheel menu switches between **Lux**, **Dark** and **Light** (the
   JAMM Lux look: the song in large type with its Length, BPM and Key, the tracks as cards, Speed and Pitch
   beside them, the transport in one bar); the app remembers your choice. In Lux, click the key to set it
   by hand; BPM and Key follow the Speed and Pitch settings.
