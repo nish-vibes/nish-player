@@ -61,7 +61,8 @@ class SettingsMenu:
         ctk.CTkFrame(f, fg_color="transparent", width=self.W, height=1).pack(side="bottom")  # fixed width
         head = ctk.CTkFrame(f, fg_color="transparent")
         head.pack(fill="x", padx=18, pady=(14, 2))
-        ctk.CTkLabel(head, text="NiSH Player", font=font(15, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(head, text="NiSH Player", font=font(22 if theme.MODE == "lux" else 15, "bold"),
+                     text_color=TEXT).pack(side="left")
         ctk.CTkButton(head, text="", image=icon("close", MUTED, 13), width=28, height=28, fg_color="transparent",
                       hover_color=BTN_HOVER, command=self.close).pack(side="right")
         self.version_lbl = ctk.CTkLabel(f, text="", font=font(12), text_color=MUTED, anchor="w", justify="left")
@@ -70,11 +71,18 @@ class SettingsMenu:
         row = ctk.CTkFrame(f, fg_color="transparent")
         row.pack(fill="x", padx=18, pady=(12, 0))
         ctk.CTkLabel(row, text="Theme", font=font(13), text_color=TEXT, anchor="w").pack(side="left")
-        dark = theme.MODE == "dark"
-        self.theme_btn = ToolButton(row, "Dark" if dark else "Light", self.toggle_theme, height=30, width=92,
-                                    image=icon("moon" if dark else "sun", ACCENT_SOFT, 15), compound="left",
-                                    font=font(12))
-        self.theme_btn.pack(side="right")
+        # Dark, Light or Lux (the JAMM Lux look): one click each
+        self.theme_seg = ctk.CTkSegmentedButton(
+            row, values=list(self.THEMES), command=self.pick_theme, height=30, font=font(12),
+            corner_radius=15 if theme.MODE == "lux" else 8, fg_color=BTN, selected_color=ACCENT,
+            selected_hover_color=ACCENT_HOVER, unselected_color=BTN, unselected_hover_color=BTN_HOVER,
+            text_color=TEXT2, text_color_disabled=MUTED)
+        self.theme_seg.set(self.THEME_NAME[theme.MODE])
+        self.theme_seg.pack(side="right")
+        try:   # the selected segment's text: on the accent colour (peach in Lux, so ink)
+            self.theme_seg._buttons_dict[self.THEME_NAME[theme.MODE]].configure(text_color=ACCENT_TXT)
+        except Exception:
+            pass
         # Library: Split saves songs here as Artist\Song\ (the same setting as Library in the Split dialog)
         lib = ctk.CTkFrame(f, fg_color="transparent")
         lib.pack(fill="x", padx=18, pady=(10, 0))
@@ -113,6 +121,7 @@ class SettingsMenu:
         self.btn = ToolButton(self.upd, "Check for updates", self.on_button, height=36)
         f.bind("<Escape>", lambda e: self.close())
         self.refresh()
+        theme.lux_polish(self.frame)      # Lux: JAMM Lux shapes
         self.place()
 
     def change_library(self):
@@ -129,8 +138,11 @@ class SettingsMenu:
         autoupdate.set_enabled(self.auto_var.get())
         self.refresh()
 
-    def toggle_theme(self):
-        self.app.apply_theme("light" if theme.MODE == "dark" else "dark")
+    THEMES = {"Dark": "dark", "Light": "light", "Lux": "lux"}
+    THEME_NAME = {v: k for k, v in THEMES.items()}
+
+    def pick_theme(self, name):
+        self.app.apply_theme(self.THEMES.get(name, "dark"))
 
     # ----- popover -----
     def place(self):
@@ -142,7 +154,7 @@ class SettingsMenu:
         w = self.frame.winfo_reqwidth()
         x = self.anchor.winfo_rootx() - r.winfo_rootx() + self.anchor.winfo_width() - w
         y = self.anchor.winfo_rooty() - r.winfo_rooty() + self.anchor.winfo_height() + 8
-        fit_popover(self.frame, r, x, y)
+        self.app.fit_popover(self.frame, x, y)
 
     def is_open(self):
         return bool(self.frame.winfo_exists() and self.frame.winfo_ismapped())
@@ -277,8 +289,8 @@ class SettingsMenu:
     def _button(self, b, text, primary):
         if not text:
             return
-        b.configure(text=text, fg_color=ACCENT if primary else BTN, hover_color=ACCENT_HOVER if primary else BTN_HOVER,
-                    text_color=ACCENT_TXT if primary else TEXT2, border_width=0 if primary else 1,
+        b.configure(text=text, fg_color=ACTION if primary else BTN, hover_color=ACTION_HOVER if primary else BTN_HOVER,
+                    text_color=ACTION_TXT if primary else TEXT2, border_width=0 if primary else 1,
                     font=font(13, "bold") if primary else font(13))
         b.pack(fill="x", pady=(0, 10) if b is self.yt_btn else 0)
 

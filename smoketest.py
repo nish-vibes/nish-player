@@ -874,8 +874,8 @@ def run(app, out_dir):
         speed = app.speed
         app.open_settings()
         yield 0.3
-        assert app.settings_pop.theme_btn.cget("text") == "Dark"
-        app.settings_pop.theme_btn.invoke()
+        assert app.settings_pop.theme_seg.get() == "Dark"
+        app.settings_pop.theme_seg._buttons_dict["Light"].invoke()
         yield 0.8
         assert theme.MODE == "light" and settings.get("theme") == "light"
         assert app.root.cget("fg_color") in (theme.PALETTE["BG"][1], ("gray92", "gray14")) or \
@@ -884,7 +884,7 @@ def run(app, out_dir):
         assert app.speed == speed and app.lanes[0].canvas.cget("bg") in (theme.PALETTE["PANEL"][1],
                                                                           theme.PALETTE["SELECTED_WAVE"][1])
         assert app.settings_pop is not None and app.settings_pop.is_open()
-        assert app.settings_pop.theme_btn.cget("text") == "Light"
+        assert app.settings_pop.theme_seg.get() == "Light"
         app.settings_pop.close()
         yield 0.3
         shot("8-light")
@@ -896,10 +896,121 @@ def run(app, out_dir):
         yield 0.6
         shot("8c-light-youtube")
         app.split_pop.close()
+        from theme import db_pos as _db_pos
+        fader_db_pos0 = _db_pos(0.0)
+        # Lux: the JAMM Lux look (ink ground, peach selected, orange Play)
+        app.open_settings()
+        yield 0.3
+        app.settings_pop.theme_seg._buttons_dict["Lux"].invoke()
+        yield 0.8
+        assert theme.MODE == "lux" and settings.get("theme") == "lux" and len(app.lanes) == n_lanes
+        assert theme.ACTION == theme.LUX["ACTION"] and app.play_btn.cget("fg_color") == theme.LUX["ACTION"]
+        assert app.root.cget("fg_color") == theme.LUX["BG"] or theme.LUX["BG"] in str(app.root.cget("fg_color"))
+        assert app.settings_pop is not None and app.settings_pop.theme_seg.get() == "Lux"
+        app.settings_pop.close()
+        # the Lux window: song header with Length, Speed and Pitch; speed in %, pitch in st
+        assert app.hero_title is not None and app.hero.winfo_ismapped(), "Lux song header"
+        assert app._hero["kicker"].startswith("NOW PLAYING")
+        assert "Speed" not in app._hero and "Pitch" not in app._hero and app._hero["Length"] != "–"
+        for _ in range(40):                                # the key is found in the background
+            if app._hero["Key"] != "…":
+                break
+            yield 0.1
+        key0 = app._hero["Key"]
+        assert key0 != "…", "key detection finished"
+        app.pitch_slider.set(-1)
+        app.on_pitch(-1)
+        yield 0.2
+        assert app.pitch_val.cget("text") == "−1 st"
+        import keydetect
+        assert app._hero["Key"] == (keydetect.transpose(key0, -1) if key0 != "–" else "–"), app._hero["Key"]
+        # the key set by hand (as it sounds now, at −1 st), remembered per song, back to automatic
+        app.set_song_key("C major")
+        assert app._hero["Key"] == "C major" and app._manual_key() == "D♭ major", app._manual_key()
+        app.pitch_slider.set(0)
+        app.on_pitch(0)
+        assert app._hero["Key"] == "D♭ major"
+        app.set_song_key("")
+        assert app._manual_key() == "" and app._hero["Key"] == key0
+        app.pitch_slider.set(-1)
+        app.on_pitch(-1)
+        assert app.split_btn.cget("text") == "Import" and app.save_more_btn.winfo_ismapped()
+        log(f"ok: Lux header: Length {app._hero['Length']} | Key {key0} (−1 st: {app._hero['Key']})")
+        assert app.master_slider.winfo_ismapped() and not app.fader.card.winfo_ismapped()
+        app.fader.set_pos(0.5)
+        assert abs(app.master_slider.get() - 0.5) < 0.01 and app.master_db.cget("text") == \
+            app.fader.db_lbl.cget("text")
+        app.fader.set_pos(fader_db_pos0)
+        lane0 = app.lanes[0]
+        # every control left of the waveform; A always shown; × shows on hover
+        assert lane0.auto_btn.winfo_ismapped() and lane0.auto_btn.cget("state") == "normal"
+        assert lane0.vol.winfo_ismapped() and lane0.caption.cget("text")
+        assert lane0.vol.winfo_rootx() < lane0.canvas.winfo_rootx(), "volume left of the waveform"
+        assert lane0.remove_btn.winfo_rootx() < lane0.canvas.winfo_rootx(), "× left of the waveform"
+        # track height: the card is the track height, and it follows the setting
+        yield from probe_heights("Lux")
+        lane0.toggle_mute()
+        yield 0.1
+        assert lane0.caption.cget("text") == "Muted"
+        lane0.toggle_mute()
+        # popovers: one at a time, inside the window
+        app.open_settings()
+        yield 0.3
+        app.open_split()
+        yield 0.5
+        assert not app.settings_pop.is_open() and app.split_pop.is_open(), "only one popover"
+        r = app.root
+        for pop in (app.split_pop,):
+            f = pop.frame
+            assert f.winfo_x() >= 0 and f.winfo_x() + f.winfo_width() <= r.winfo_width(), \
+                ("inside (x)", f.winfo_x(), f.winfo_width(), r.winfo_width())
+            assert f.winfo_y() >= 0, "inside (y)"
+        app.open_settings()
+        yield 0.4
+        assert app.settings_pop.is_open() and not app.split_pop.is_open()
+        f = app.settings_pop.frame
+        assert f.winfo_x() >= 0 and f.winfo_x() + f.winfo_width() <= r.winfo_width()
+        app.settings_pop.close()
+        app.pitch_slider.set(0)
+        app.on_pitch(0)
+        lane = app.lanes[0]
+        assert lane.colors()[0] in (theme.LUX_WAVE[0],) or lane.silent or lane.track.volume < 1
+        assert lane.frame.cget("corner_radius") == 14
+        assert app.time_lbl.winfo_ismapped() and app.play_btn.winfo_ismapped()
+        yield 0.3
+        shot("8d-lux")
+        # moving the pointer over the tracks and the gaps between them leaves every track as it was
+        def geom():
+            return [(ln.frame.winfo_y(), ln.frame.winfo_height(), ln.head.winfo_width(), ln.canvas.winfo_width(),
+                     ln.vol.winfo_ismapped(), ln.mute_btn.winfo_ismapped(), ln.auto_btn.winfo_ismapped())
+                    for ln in app.lanes]
+        before = geom()
+        r = app.root
+        for ln in app.lanes:
+            for fx in (0.1, 0.3, 0.6):
+                x = ln.frame.winfo_rootx() - r.winfo_rootx() + int(ln.frame.winfo_width() * fx)
+                for dy in (-6, -3, 2, ln.frame.winfo_height() - 4, ln.frame.winfo_height() + 3):
+                    y = ln.frame.winfo_rooty() - r.winfo_rooty() + dy
+                    r.event_generate("<Motion>", warp=True, x=x, y=y)
+                    r.update()
+                    yield 0.02
+        yield 0.3
+        shot("8d-lux-hover")
+        after = geom()
+        assert before == after, f"tracks changed under the pointer:\n{before}\n{after}"
+        app.open_export()
+        yield 0.6
+        shot("8e-lux-export")
+        app.export_dialog.close()
+        app.open_split()
+        yield 0.6
+        shot("8f-lux-youtube")
+        app.split_pop.close()
         app.apply_theme("dark")
         yield 0.6
         assert theme.MODE == "dark" and settings.get("theme") == "dark" and len(app.lanes) == n_lanes
-        log("ok: theme switch in the cog menu: dark (default) -> light -> dark, remembered, tracks kept")
+        assert app.play_btn.cget("fg_color") == theme.PALETTE["ACCENT"][0] and app.hero_title is None
+        log("ok: theme switch in the cog menu: dark (default) -> light -> Lux -> dark, remembered, tracks kept")
 
         section("loop area: drag on the timeline, loop button, export only the area, double-click clears")
         rc = app.ruler

@@ -8,6 +8,7 @@ import numpy as np
 
 import editing
 import engine
+import theme
 from theme import *  # noqa: F401,F403
 from widgets import ForkSwitch, MasterFader, ctrl_reset, hover_hint  # noqa: F401
 
@@ -20,17 +21,24 @@ class Lane:
     BAR = 4  # px per waveform bar
     PAD = 8  # px above and below the automation line's range
     H_MIN, H_MAX, H_DEF, H_COMPACT = 44, 200, 92, 64   # one height for every lane; compact below 64
+    LUX_HEAD_W = 452   # Lux: every control sits left of the waveform (name, volume, M, S, A, ×)
+    LUX_INSET = 6      # Lux: the card's inner margin (keeps its round corners), part of the track height
 
     def __init__(self, app, parent, track, colors):
         self.app, self.track = app, track
         self.color, self.dim = colors
-        h = app.track_h
         self.compact = None
-        self.frame = ctk.CTkFrame(parent, fg_color=WAVE, corner_radius=0, border_width=0)
+        lux = self.lux = theme.MODE == "lux"
+        h = self.inner_h(app.track_h)
+        # Lux: each track is a rounded card; the track height is the card's height
+        self.frame = ctk.CTkFrame(parent, fg_color=LANE_BG if lux else WAVE, corner_radius=14 if lux else 0,
+                                  border_width=0)
         self.frame.grid_columnconfigure(1, weight=1)
 
-        head = self.head = ctk.CTkFrame(self.frame, fg_color=LANE_BG, corner_radius=0, width=HEAD_W, height=h)
-        head.grid(row=0, column=0, sticky="nsw")
+        inset = self.LUX_INSET
+        head = self.head = ctk.CTkFrame(self.frame, fg_color=LANE_BG, corner_radius=0,
+                                        width=self.LUX_HEAD_W if lux else HEAD_W, height=h)
+        head.grid(row=0, column=0, sticky="nsw", padx=(inset, 0) if lux else 0, pady=inset if lux else 0)
         head.grid_propagate(False)
         head.grid_columnconfigure(2, weight=1)
         head.grid_rowconfigure(0, weight=1)
@@ -42,12 +50,13 @@ class Lane:
         self.grip.bind("<B1-Motion>", lambda e: self.app.drag_move(self, e))
         self.grip.bind("<ButtonRelease-1>", lambda e: self.app.drag_end(self, e))
         sep = ctk.CTkFrame(self.frame, fg_color=BORDER, width=1, height=1, corner_radius=0)
-        sep.grid(row=0, column=0, sticky="nse")
+        if not lux:
+            sep.grid(row=0, column=0, sticky="nse")
 
         # row 1: dot, name, (compact: V, A), M, S, ×
         self.dot = ctk.CTkLabel(head, text="", image=icon("dot", self.color, 12), width=14)
         self.name_var = tk.StringVar(value=track.label)
-        self.name = ctk.CTkEntry(head, textvariable=self.name_var, font=font(13, "bold"), height=28,
+        self.name = ctk.CTkEntry(head, textvariable=self.name_var, font=font(15 if lux else 13, "bold"), height=28,
                                  fg_color=LANE_BG, border_width=1, border_color=LANE_BG,
                                  text_color=TEXT, corner_radius=6)
         self.name.bind("<FocusIn>", lambda e: (self.app.select(self),
@@ -76,6 +85,9 @@ class Lane:
                                         fg_color="transparent", hover_color=BTN_HOVER, text_color=DIM,
                                         font=font(12), command=lambda: self.app.remove_lane(self))
 
+        # Lux: a caption under the name (82 % / Muted / Solo); click the name to rename it
+        self.caption = ctk.CTkLabel(head, text="", font=font(12), text_color=MUTED, height=18, anchor="w")
+
         # row 2: Vol, value, slider, A (directly under S)
         volrow = self.volrow = ctk.CTkFrame(head, fg_color="transparent")
         volrow.grid_columnconfigure(2, weight=1)
@@ -93,7 +105,8 @@ class Lane:
         self.vol.grid(row=0, column=2, sticky="ew", padx=(0, 6))
 
         self.canvas = tk.Canvas(self.frame, height=self._px(h), bg=WAVE, highlightthickness=0, cursor="hand2")
-        self.canvas.grid(row=0, column=1, sticky="nsew")
+        self.canvas.grid(row=0, column=1, sticky="nsew", padx=(0, self._px(inset + 8)) if lux else 0,
+                         pady=self._px(inset) if lux else 0)
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Button-1>", self._press)
         self.canvas.bind("<B1-Motion>", self._motion)
@@ -110,6 +123,13 @@ class Lane:
         head.bind("<B1-Motion>", lambda e: self.app.resize_move(e))
         head.bind("<ButtonRelease-1>", lambda e: self.app.resize_end())
         head.bind("<Double-Button-1>", lambda e: self._edge_double(head, e))
+        if lux:   # Lux: the card's bottom margin is the resize edge too
+            f = self.frame
+            f.bind("<Motion>", lambda e: self._edge_cursor(f, e))
+            f.bind("<Button-1>", lambda e: self._edge_press(f, e) or self.app.select(self))
+            f.bind("<B1-Motion>", lambda e: self.app.resize_move(e))
+            f.bind("<ButtonRelease-1>", lambda e: self.app.resize_end())
+            f.bind("<Double-Button-1>", lambda e: self._edge_double(f, e))
         hover_hint(self.mute_btn, "Mute  ·  M")
         hover_hint(self.solo_btn, "Solo  ·  S   (Ctrl+click: only this track)")
         hover_hint(self.auto_btn, "Volume automation: draw the volume over time")
@@ -123,7 +143,8 @@ class Lane:
             w.bind("<Leave>", lambda e: self._check_hot(), add="+")
         self.selected = False
         self.line = ctk.CTkFrame(self.frame, fg_color=BORDER, height=1, corner_radius=0)
-        self.line.grid(row=1, column=0, columnspan=2, sticky="ew")
+        if not lux:
+            self.line.grid(row=1, column=0, columnspan=2, sticky="ew")
         self.bars = []
         self.heard = []            # per bar: is that part of the track heard (not trimmed away)?
         self._trim = None          # an edge being dragged
@@ -172,8 +193,27 @@ class Lane:
             return
         self.compact = compact
         for w in (self.dot, self.name, self.v_btn, self.auto_btn, self.mute_btn, self.solo_btn, self.remove_btn,
-                  self.volrow):
+                  self.volrow, self.caption):
             w.grid_forget()
+        if self.lux:
+            # grip | dot name / caption | volume | M S A | ×   ……… waveform ………
+            self.dot.grid(row=1, column=1, padx=(4, 6), sticky="w")
+            self.name.grid(row=1, column=2, sticky="ew", padx=(0, 6))
+            if not compact:
+                self.caption.grid(row=2, column=2, sticky="nw", padx=(6, 0))
+            size = 30 if compact else 34
+            for b in (self.mute_btn, self.solo_btn, self.auto_btn):
+                b.configure(width=size, height=size, corner_radius=size // 2, border_width=0)
+            self.vol_name.grid_forget()
+            self.vol_lbl.grid_forget()
+            self.vol.configure(width=96)
+            self.volrow.grid(row=1, column=3, rowspan=2, padx=(4, 10))
+            self.mute_btn.grid(row=1, column=4, rowspan=2, padx=(0, 6))
+            self.solo_btn.grid(row=1, column=5, rowspan=2, padx=(0, 6))
+            self.auto_btn.grid(row=1, column=6, rowspan=2, padx=(0, 4))
+            self.remove_btn.grid(row=1, column=7, rowspan=2, padx=(0, 2))
+            self.refresh_volume_row()
+            return
         r = 1
         self.dot.grid(row=r, column=1, padx=(2, 4), sticky="w")
         self.name.grid(row=r, column=2, sticky="ew", padx=(0, 4))
@@ -188,14 +228,18 @@ class Lane:
             self.auto_btn.grid(row=2, column=6, padx=(0, 4), pady=(7, 0))
         self.refresh_volume_row()
 
+    def inner_h(self, h):
+        """Lux: the card is the track height, so its inside is a little lower."""
+        return max(30, h - 2 * self.LUX_INSET) if self.lux else h
+
     def _px(self, v):
         """Screen pixels for v: Windows display scaling (125 %, 150 %) grows the controls, so the
         waveform (a plain Tk canvas, not scaled by itself) has to grow with them."""
         return round(self.head._apply_widget_scaling(v))
 
     def set_height(self, h):
-        self.head.configure(height=h)
-        self.canvas.configure(height=self._px(h))
+        self.head.configure(height=self.inner_h(h))
+        self.canvas.configure(height=self._px(self.inner_h(h)))
         self.layout()
 
     # --- resize from the bottom edge ---
@@ -203,7 +247,7 @@ class Lane:
         return e.y >= widget.winfo_height() - 5
 
     def _edge_cursor(self, widget, e):
-        widget.configure(cursor="sb_v_double_arrow" if self._near_edge(widget, e) else "")
+        self._cfg(widget, cursor="sb_v_double_arrow" if self._near_edge(widget, e) else "")
 
     def _edge_press(self, widget, e):
         if self._near_edge(widget, e):
@@ -260,6 +304,7 @@ class Lane:
         self.track.volume = float(v) / 100.0
         if not self.track.auto_on:
             self.vol_lbl.configure(text=f"{int(round(v))}%")
+            self.refresh_caption()
         self.recolor()
         self.app.volume_changed(self)
 
@@ -297,7 +342,25 @@ class Lane:
                            button_color=dimc(self.color) if on else self.color,
                            button_hover_color=dimc(self.color) if on else self.color,
                            fg_color=dimc(self.dim) if on else self.dim)
+        self.refresh_caption()
         self.refresh_v()
+
+    def refresh_caption(self):
+        """Lux: the line under the name says what the track is doing."""
+        if not self.lux:
+            return
+        t = self.track
+        if t.mute:
+            text = "Muted"
+        elif t.solo:
+            text = "Solo"
+        elif self.silent:
+            text = "Silent while another track is solo"
+        elif t.auto_on:
+            text = "Volume follows automation"
+        else:
+            text = f"{int(round(t.volume * 100))}%"
+        self._cfg(self.caption, text=text)
 
     def refresh_v(self):
         pop = self.app.vol_pop
@@ -316,9 +379,11 @@ class Lane:
         self.selected = on
         bg = SELECTED if on else LANE_BG
         self.head.configure(fg_color=bg)
+        if self.lux:
+            self.frame.configure(fg_color=bg)
         if self.app.root.focus_get() is not self.name._entry:
             self.name.configure(fg_color=bg, border_color=bg)
-        if on:
+        if on and not self.lux:
             self.stripe.place(x=0, y=0, relheight=1)
         else:
             self.stripe.place_forget()
@@ -327,32 +392,53 @@ class Lane:
         self.refresh_buttons()
         self.draw()
 
+    def _cfg(self, w, **kw):
+        """Configure only what changed: hovering in and out of tracks then redraws nothing it
+        doesn't have to (re-styling unchanged buttons made rows redraw and jump on Windows).
+        image=("name", colour, size) builds the icon only when it changes."""
+        cache = self.__dict__.setdefault("_cfg_cache", {})
+        old = cache.setdefault(str(w), {})
+        todo = {k: v for k, v in kw.items() if old.get(k) != v}
+        if not todo:
+            return
+        old.update(todo)
+        if "image" in todo:
+            todo["image"] = icon(*todo["image"])
+        w.configure(**todo)
+
     def refresh_buttons(self):
         for btn, on, cols in ((self.mute_btn, self.track.mute, MUTE_ON),
                               (self.solo_btn, self.track.solo, SOLO_ON)):
-            if on:
-                btn.configure(fg_color=cols[0], border_color=cols[1], text_color=cols[2],
-                              hover_color=cols[0], border_width=1)
+            if self.lux:
+                bw = 2 if (on and btn is self.mute_btn) else 0
             else:
-                btn.configure(fg_color=BTN, border_color=BORDER2, text_color=BTN_TXT,
-                              hover_color=BTN_HOVER, border_width=1)
+                bw = 1
+            if on:
+                self._cfg(btn, fg_color=cols[0], border_color=cols[1], text_color=cols[2],
+                          hover_color=cols[0], border_width=bw)
+            else:
+                self._cfg(btn, fg_color=BTN, border_color=BORDER2, text_color=BTN_TXT,
+                          hover_color=BTN_HOVER, border_width=bw)
         bg = SELECTED if self.selected else LANE_BG
         show = self.shows_tools()
+        self.refresh_caption()
+        bw = 0 if self.lux else 1
         if self.track.auto_on:
-            self.auto_btn.configure(fg_color=GREEN_BG, border_color=GREEN_BORDER, text_color=GREEN_TXT,
-                                    hover_color=GREEN_BG, state="normal")
-        elif show or self.compact:
-            self.auto_btn.configure(fg_color=BTN, border_color=BORDER2, text_color=DIM, hover_color=BTN_HOVER,
-                                    state="normal")
+            self._cfg(self.auto_btn, fg_color=GREEN_BG, border_color=GREEN_BORDER, text_color=GREEN_TXT,
+                      hover_color=GREEN_BG, state="normal", border_width=bw)
+        elif show or self.compact or self.lux:      # Lux: A is always there
+            self._cfg(self.auto_btn, fg_color=BTN, border_color=BORDER2, text_color=BTN_TXT if self.lux else DIM,
+                      hover_color=BTN_HOVER, state="normal", border_width=bw)
         else:                       # hidden until the mouse is over the lane (keeps its place)
-            self.auto_btn.configure(fg_color=bg, border_color=bg, text_color=bg, hover_color=bg,
-                                    state="disabled", text_color_disabled=bg)
-        self.remove_btn.configure(image=icon("close", DIM if show else bg, 11), state="normal" if show else "disabled",
-                                  hover_color=BTN_HOVER if show else bg)
+            self._cfg(self.auto_btn, fg_color=bg, border_color=bg, text_color=bg, hover_color=bg,
+                      state="disabled", text_color_disabled=bg, border_width=bw)
+        self._cfg(self.remove_btn, image=("close", DIM if show else bg, 11), state="normal" if show else "disabled",
+                  hover_color=BTN_HOVER if show else bg)
 
     def set_silent(self, silent):
         if silent != self.silent:
             self.silent = silent
+            self.refresh_caption()
             self.draw()
 
     # --- waveform ---
@@ -361,15 +447,17 @@ class Lane:
 
     def colors(self):
         bg = self.bg()
+        # Lux: warm-white waveforms (the track's colour stays on its dot and fader)
+        color, dimc_ = (theme.LUX_WAVE if theme.MODE == "lux" else (self.color, self.dim))
         if self.silent:
-            return blend(self.color, bg, 0.65), blend(self.dim, bg, 0.55)
+            return blend(color, bg, 0.65), blend(dimc_, bg, 0.55)
         if self.track.auto_on:
-            return blend(self.color, bg, 0.55), blend(self.dim, bg, 0.55)
+            return blend(color, bg, 0.55), blend(dimc_, bg, 0.55)
         # quieter tracks look quieter: up to 60 % towards the background at volume 0
         k = 0.6 * (1 - math.sqrt(max(0.0, min(1.0, self.track.volume))))
         if k < 0.01:
-            return self.color, self.dim
-        return blend(self.color, bg, k), blend(self.dim, bg, k * 0.8)
+            return color, dimc_
+        return blend(color, bg, k), blend(dimc_, bg, k * 0.8)
 
     def recolor(self):
         """New colours for the bars without redrawing them (volume changes while dragging)."""
@@ -770,7 +858,7 @@ class VolumePopover:
         r.update_idletasks()
         x = a.winfo_rootx() - r.winfo_rootx() + a.winfo_width() / 2 - self.W / 2 + 40
         y = a.winfo_rooty() - r.winfo_rooty() + a.winfo_height() + 6
-        fit_popover(self.frame, r, x, y)
+        self.app.fit_popover(self.frame, x, y)
 
     def is_open(self):
         return bool(self.frame.winfo_exists() and self.frame.winfo_ismapped())

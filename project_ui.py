@@ -8,6 +8,7 @@ import customtkinter as ctk
 
 import engine
 import project
+import theme
 from engine import APP_NAME
 from theme import *  # noqa: F401,F403
 
@@ -41,6 +42,7 @@ class RecentMenu:
         if items:
             ctk.CTkFrame(f, fg_color="transparent", height=8).pack()
         f.bind("<Escape>", lambda e: self.close())
+        theme.lux_polish(self.frame)      # Lux: JAMM Lux shapes
         self.place()
 
     def _row(self, path):
@@ -71,7 +73,7 @@ class RecentMenu:
         r.update_idletasks()
         x = self.anchor.winfo_rootx() - r.winfo_rootx()
         y = self.anchor.winfo_rooty() - r.winfo_rooty() + self.anchor.winfo_height() + 8
-        fit_popover(self.frame, r, x, y)
+        self.app.fit_popover(self.frame, x, y)
 
     def is_open(self):
         return bool(self.frame.winfo_exists() and self.frame.winfo_ismapped())
@@ -240,6 +242,7 @@ class ProjectMixin:
         self._set_project(r["path"])
 
     def open_recent(self):
+        self.close_popovers(keep=self.recent_pop)
         if self.recent_pop is not None and self.recent_pop.frame.winfo_exists() and self.recent_pop.is_open():
             self.recent_pop.close()
             return
