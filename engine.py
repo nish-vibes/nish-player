@@ -282,6 +282,45 @@ class Track:
         self.auto_on = False   # volume automation: when on, the line sets the volume
         self.auto_pts = []     # [(seconds on the song timeline, linear gain 0..1)], sorted
         self._env = None       # (sample positions, gains) for the audio thread, or None
+        # what is heard of the track: [(start, end)] in samples of its own audio, sorted, apart or touching.
+        # Trimming and splitting only change this list; the audio and its place on the timeline stay.
+        self.segments = [(0, len(audio))]
+        self._cut = None       # (sample positions, gains) when parts are hidden, else None
+
+    def set_segments(self, segs):
+        """Replace what is heard: [(start, end)] in samples (clipped to the track, no overlaps).
+        Hidden parts are silent, with a short fade at every cut so it doesn't click."""
+        n = len(self.orig)
+        clean = []
+        for a, b in sorted((max(0, int(round(a))), min(n, int(round(b)))) for a, b in segs):
+            if clean and a < clean[-1][1]:
+                a = clean[-1][1]
+            if b - a >= 1:
+                clean.append((a, b))
+        self.segments = clean
+        self._cut = cut_curve(clean, n)
+
+    def edited(self):
+        """True when part of the track is hidden or it has been split."""
+        return self.segments != [(0, len(self.orig))]
+
+    def cut(self, pos):
+        """Gains (1 heard, 0 hidden) at these sample positions, or None when all of it is heard."""
+        c = self._cut
+        if c is None:
+            return None
+        return np.interp(pos, c[0], c[1]).astype(np.float32)
+
+    def gains_at(self, pos, g):
+        """The track's gain at these sample positions: volume g, or its automation, and its cuts.
+        A number when it is the same everywhere, else an array (n, 1)."""
+        env, cut = self.envelope(pos), self.cut(pos)
+        if env is None and cut is None:
+            return g
+        w = env if env is not None else np.full(len(pos), g, np.float32)
+        if cut is not None:
+            w = w * cut
+        return w[:, None]
 
     def set_automation(self, on, pts=None):
         """Turn volume automation on/off and/or replace its points. Off keeps the points."""
@@ -317,6 +356,47 @@ class Track:
     @property
     def vocal(self):
         return is_vocal(self.path, self.label)
+
+
+CUT_FADE = 0.005  # seconds of fade at each cut of a trimmed or split track
+
+
+def heard_spans(segments):
+    """Segments that touch (a split nobody trimmed) heard as one: no fade where they meet."""
+    out = []
+    for a, b in segments:
+        if out and a - out[-1][1] < 1:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def cut_curve(segments, n, fade=CUT_FADE):
+    """Gain curve (positions, gains) for np.interp: 1 inside what is heard, 0 outside, short fades at
+    the cuts (not at the track's own start and end). None when the whole track is heard."""
+    spans = heard_spans(segments)
+    if spans == [(0, n)]:
+        return None
+    if not spans:
+        return np.array([0.0]), np.array([0.0], np.float32)
+    f0 = fade * SR
+    xs, ys = [], []
+    for a, b in spans:
+        f = min(f0, (b - a) / 2)
+        if a <= 0:
+            xs += [0.0]
+            ys += [1.0]
+        else:
+            xs += [a, a + f]
+            ys += [0.0, 1.0]
+        if b >= n:
+            xs += [float(n)]
+            ys += [1.0]
+        else:
+            xs += [b - f, b]
+            ys += [1.0, 0.0]
+    return np.array(xs, np.float64), np.array(ys, np.float32)
 
 
 LOOP_FADE = 1.0  # default seconds of fade in/out at the edges of a loop area (0–2 s)
@@ -617,8 +697,7 @@ class Player:
                 continue
             a, b = max(start, 0), min(start + n, len(t.orig))
             if b > a:
-                env = t.envelope(np.arange(a, b, dtype=np.float64))
-                out[a - start:b - start] += t.orig[a:b] * (g if env is None else env[:, None])
+                out[a - start:b - start] += t.orig[a:b] * t.gains_at(np.arange(a, b, dtype=np.float64), g)
         return out
 
     def mix_block(self, start, frames):
@@ -629,11 +708,11 @@ class Player:
                 continue
             seg = t.buf[start:start + frames]
             if len(seg):
-                env = None
-                if t.automation_active():
+                w = g
+                if t.automation_active() or t._cut is not None:
                     k = t.buf_key
-                    env = t.envelope((start + np.arange(len(seg), dtype=np.float64)) * chain_rate(k[0], k[2]))
-                out[:len(seg)] += seg * (g if env is None else env[:, None])
+                    w = t.gains_at((start + np.arange(len(seg), dtype=np.float64)) * chain_rate(k[0], k[2]), g)
+                out[:len(seg)] += seg * w
         return out
 
     def _direct(self, frames):
@@ -778,7 +857,9 @@ def export(tracks, gains, master, speed, semitones, mode, fmt, dest, progress=la
             p = a + np.arange(len(seg), dtype=np.float64) * rate
             seg = seg * region_gain(p, a, b, fade)[:, None]
         env = t.envelope(p) if automation else None
-        return seg if env is None else seg * env[:, None]
+        seg = seg if env is None else seg * env[:, None]
+        cut = t.cut(p)                          # trimmed or split: only what is heard
+        return seg if cut is None else seg * cut[:, None]
 
     total = len(tracks) + 1
     if mode == "mix":

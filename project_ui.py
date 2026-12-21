@@ -90,6 +90,8 @@ class ProjectMixin:
         return {
             "tracks": [{"file": str(l.track.path), "name": l.track.label, "volume": round(l.track.volume, 3),
                         "mute": l.track.mute, "solo": l.track.solo,
+                        **({"segments": [[round(a / engine.SR, 5), round(b / engine.SR, 5)]
+                                         for a, b in l.track.segments]} if l.track.edited() else {}),
                         **({"automation": {"on": l.track.auto_on,
                                            "points": [[round(t, 3), round(v, 4)] for t, v in l.track.auto_pts]}}
                            if l.track.auto_pts else {})} for l in self.lanes],
@@ -99,6 +101,8 @@ class ProjectMixin:
                      "end": r and round(r[1] / engine.SR, 3), "fade": self.player.loop_fade},
             "master": round(self.fader.pos, 4),
             **({"sections": self.sections} if getattr(self, "sections", None) else {}),
+            **self.song_meta,                       # beats from Notbanken, or the tempo typed here
+            **({"timeline": self.timeline} if self.timeline != "auto" else {}),
         }
 
     def is_dirty(self):
@@ -200,6 +204,9 @@ class ProjectMixin:
         if state.get("master") is not None:
             self.fader.set_pos(state["master"])
         self.sections = [dict(x) for x in state.get("sections") or [] if isinstance(x, dict)]   # from Notbanken
+        self.set_song_meta(state)
+        self.timeline = state.get("timeline") if state.get("timeline") in ("time", "beats") else "auto"
+        self.timeline_changed()
         loop = state.get("loop") or {}
         fade = float(loop.get("fade", engine.LOOP_FADE))
         self.fade_slider.set(fade)

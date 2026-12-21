@@ -34,6 +34,7 @@ from theme import *  # noqa: E402,F401,F403
 import settings  # noqa: E402
 import theme  # noqa: E402
 import updater  # noqa: E402
+from editing import EditingMixin  # noqa: E402
 from export_dialog import ExportDialog  # noqa: E402
 from lane import Lane  # noqa: E402
 from layout import LayoutMixin  # noqa: E402
@@ -52,7 +53,7 @@ def splitter_is_url(src):
 # Main window
 # ---------------------------------------------------------------------------
 
-class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
+class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin, EditingMixin):
     """The main window. Its parts live in layout.py, tracks.py, speed_pitch.py and project_ui.py."""
 
     def __init__(self, root):
@@ -74,6 +75,7 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
         self.split_pop = None
         self.selected = None
         self._drag = None
+        self.init_editing()
         self._split_status = None
         self.last_dir = settings.desktop()    # Open… starts on the Desktop
         self.project_path = None     # the open project (.nishplayer), if any
@@ -133,8 +135,14 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
             root.bind_all(f"<KeyPress-{k}>", lambda e: None if self._typing() else (self.toggle_loop(), "break")[1])
         for k in ("<Return>", "<KP_Enter>", "<Home>"):
             root.bind_all(k, self._on_start)
-        root.bind_all("<Control-z>", lambda e: None if self._typing() else
-                      ("break" if self.undo_remove() else None))
+        root.bind_all("<Control-z>", self._on_undo)
+        for k in ("<Control-y>", "<Control-Y>", "<Control-Z>"):        # Ctrl+Y, Ctrl+Shift+Z
+            root.bind_all(k, self._on_redo)
+        for k in ("<Delete>", "<BackSpace>"):
+            root.bind_all(k, self._on_delete)
+        for k in ("Alt_L", "Alt_R"):
+            root.bind_all(f"<KeyPress-{k}>", lambda e: self._alt_key(True), add="+")
+            root.bind_all(f"<KeyRelease-{k}>", lambda e: self._alt_key(False), add="+")
         root.bind_all("<Control-s>", lambda e: (self.save_project(), "break")[1])
         root.bind_all("<Control-S>", lambda e: (self.save_project(save_as=True), "break")[1])
         root.bind_all("<Button-1>", self._click_anywhere, add="+")
@@ -241,11 +249,9 @@ class App(LayoutMixin, TracksMixin, SpeedPitchMixin, ProjectMixin):
 
     def _update_positions(self):
         frac = self.player.position()
-        n = self.player.length()
         for lane in self.lanes:
             lane.update_playhead(frac)
-        sr = engine.SR
-        self.time_lbl.configure(text=f"{fmt_time(frac * n / sr)} / {fmt_time(n / sr)}")
+        self.time_lbl.configure(text=self.position_text())
         if getattr(self, "_ruler_len", None) != self._ruler_key():
             self.draw_ruler()     # length, loop area or waveform width changed
 

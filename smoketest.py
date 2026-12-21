@@ -1361,7 +1361,129 @@ def run(app, out_dir):
         assert not app.alert_win.winfo_exists()
         at(0.5, "Enter in a message box moved the playhead")
         log("ok: a click on a track name selects it (double-click renames); Space plays, Enter goes back to the start")
+
+        # ----- bars and beats on the timeline -----
+        import editing
         pop.cancel_or_back()
+        lane = app.lanes[0]
+        t = lane.track
+        n = len(t.orig)
+        assert not app.beats_on() and ":" in app.time_lbl.cget("text"), app.time_lbl.cget("text")
+        app.seek(0)
+        app.toggle_timeline()                       # a click on the time
+        yield 0.3
+        assert app.beats_on() and app.time_lbl.cget("text").startswith("1.1 / "), app.time_lbl.cget("text")
+        assert app.tempo_box.winfo_ismapped() and app.tempo_entry.winfo_ismapped() and app.tempo_var.get() == "120"
+        app.tempo_entry._entry.focus_set()
+        app.tempo_var.set("90")
+        yield 0.1
+        app.root.focus_set()                        # leaving the field sets the tempo
+        yield 0.2
+        assert abs(app.grid().bpm - 90) < 1e-6 and app.is_dirty()
+        shot("11-beats")
+        app.toggle_timeline()
+        yield 0.1
+        assert not app.beats_on() and not app.tempo_box.winfo_ismapped()
+        app.timeline = "auto"                       # the song's own beats (from Notbanken): bars by themselves
+        app.set_song_meta({"beats": [0.25 + i * 0.5 for i in range(80)], "downbeats": list(range(2, 80, 4)),
+                           "bpm": 120, "time_sig": "4/4"})
+        yield 0.2
+        assert app.beats_on() and app.grid().from_song and app.tempo_var.get() == "120"
+        app.seek(0)
+        yield 0.1
+        assert app.time_lbl.cget("text").startswith("0."), app.time_lbl.cget("text")      # the pickup is bar 0
+        app.tempo_var.set("100")                    # a tempo typed over the song's beats: steady, from bar 1
+        app.apply_tempo()
+        g = app.grid()
+        assert not g.from_song and abs(g.bpm - 100) < 1e-6 and g.bar_beat(1.25) == (1, 1), g.bar_beat(1.25)
+        assert app.song_meta["tempo"] == 100 and app.song_meta["beats"]
+        app.tempo_var.set("")                       # emptied: the song's own beats again
+        app.apply_tempo()
+        assert app.grid().from_song and "tempo" not in app.song_meta and app.tempo_var.get() == "120"
+        log("ok: timeline in bars and beats: a click on the time switches; tempo typed in, or the song's own beats")
+
+        # ----- trim, split, remove: only what is heard changes -----
+        class Ev:
+            def __init__(self, x, y=20, state=0):
+                self.x, self.y, self.state = x, y, state
+        keep = t.orig.copy()
+        x0, x1 = lane._x_of(0), lane._x_of(n)
+        at = lambda f: x0 + (x1 - x0) * f
+        px = n / (x1 - x0)                          # samples per pixel
+        lane._press(Ev(x0 + 1))                     # the left edge, dragged in
+        lane._motion(Ev(at(0.25)))
+        app.root.update_idletasks()
+        assert app.auto_tip is not None and app.auto_tip.winfo_ismapped(), "a tip shows where the edge is"
+        lane._release(Ev(at(0.25)))
+        lane._press(Ev(x1 - 1))                     # the right edge, dragged in
+        lane._motion(Ev(at(0.75)))
+        lane._release(Ev(at(0.75)))
+        (a, b), = t.segments
+        assert abs(a - 0.25 * n) < 2 * px and abs(b - 0.75 * n) < 2 * px, t.segments
+        g = t.cut(np.array([0.1 * n, 0.5 * n, 0.9 * n]))
+        assert list(g) == [0, 1, 0], g
+        lane._hover(Ev(at(0.25)))
+        assert str(lane.canvas.cget("cursor")) == "sb_h_double_arrow"
+        shot("12-trimmed")
+        lane._press(Ev(at(0.25)))                   # dragged back out: all of the beginning again (snaps to it)
+        lane._motion(Ev(x0 - 30))
+        lane._release(Ev(x0 - 30))
+        assert t.segments[0][0] == 0, t.segments
+        # Alt: the scissors; a click splits where the mouse is
+        lane._hover(Ev(at(0.5), state=editing.ALT_MASK))
+        assert app.scissors() != "crosshair" and str(lane.canvas.cget("cursor")).startswith("@"), \
+            lane.canvas.cget("cursor")
+        assert (engine.DATA_DIR / "scissors.cur").stat().st_size > 4000
+        lane._split_click(Ev(at(0.5), state=editing.ALT_MASK))
+        assert len(t.segments) == 2 and abs(t.segments[0][1] - 0.5 * n) < 2 * px, t.segments
+        g = t.cut(np.arange(int(0.45 * n), int(0.55 * n), 50))
+        assert g.min() == 1, "a split alone changes nothing you hear"
+        lane._press(Ev(at(0.5)))                    # where the parts meet: to the left trims the left part
+        lane._motion(Ev(at(0.4)))
+        lane._release(Ev(at(0.4)))
+        (a0, b0), (a1, b1) = t.segments
+        assert abs(b0 - 0.4 * n) < 2 * px and abs(a1 - 0.5 * n) < 2 * px, t.segments
+        lane._press(Ev(at(0.6)))                    # a click on the second part selects it ...
+        lane._release(Ev(at(0.6)))
+        assert app.cut_sel == (t, 1), app.cut_sel
+        shot("13-split")
+        app.root.event_generate("<Delete>")         # ... and Delete removes it
+        yield 0.1
+        assert len(t.segments) == 1 and t.cut(np.array([0.6 * n]))[0] == 0, t.segments
+        assert np.array_equal(t.orig, keep), "the audio itself never changes"
+        assert len(app.history) == 6, [h[-1] for h in app.history]
+        app.root.event_generate("<Control-z>")      # undo: the part is back
+        yield 0.1
+        assert len(t.segments) == 2
+        app.root.event_generate("<Control-y>")      # redo: gone again
+        yield 0.1
+        assert len(t.segments) == 1
+        app.root.event_generate("<Control-Z>")      # Ctrl+Shift+Z is redo too: nothing left to redo
+        app.undo()
+        edited = list(t.segments)
+        assert len(edited) == 2
+        # saved with the project, back when it opens
+        assert app.save_project()
+        path = app.project_path
+        app._load_project(path)
+        for _ in range(100):
+            if app.lanes and app._restore is None:
+                break
+            yield 0.1
+        t2 = app.lanes[0].track
+        assert t2 is not t and [(round(a / 44.1), round(b / 44.1)) for a, b in t2.segments] == \
+            [(round(a / 44.1), round(b / 44.1)) for a, b in edited], (t2.segments, edited)
+        assert app.beats_on() and app.song_meta.get("downbeats") and not app.is_dirty()
+        lane = app.lanes[0]
+        assert app.history == [] and not app.undo()  # a project that opens starts a new history
+        app.remove_lane(lane)
+        assert not app.lanes
+        app.root.event_generate("<Control-z>")
+        yield 0.2
+        assert app.lanes and app.lanes[0].track is t2 and len(t2.segments) == 2, \
+            "the removed track comes back as it was"
+        log("ok: trim from both edges and back, Alt+click splits (scissors), Delete removes a part, Ctrl+Z/Ctrl+Y; "
+            "saved with the project; the audio is never changed")
         app.clear_all()
         yield 0.2
         log("GUI SMOKETEST PASSED")

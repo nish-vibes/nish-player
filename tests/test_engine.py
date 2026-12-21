@@ -68,6 +68,48 @@ def test_automation(ok):
     ok("volume automation: live mix, rendered mix and export follow the line; off keeps the points")
 
 
+def test_segments(ok):
+    """Trim and split: only what is heard changes; the audio and its place on the timeline stay."""
+    sr = engine.SR
+    audio = np.full((4 * sr, 2), 0.5, np.float32)
+    keep = audio.copy()
+    t = engine.Track("cut.wav", audio, "Bass")
+    p = engine.Player()
+    p.tracks = [t]
+    assert not t.edited() and t.cut(np.arange(10.0)) is None
+    t.set_segments([(0, 2 * sr), (2 * sr, 4 * sr)])              # a split alone changes nothing
+    assert t.edited() and t.cut(np.arange(10.0)) is None
+    m = p._fetch_mix(2 * sr - 5, 10)
+    assert np.allclose(m[:, 0], 0.5), m[:, 0]
+    t.set_segments([(sr, 2 * sr), (3 * sr, 4 * sr)])            # start trimmed, 2-3 s removed
+    m = p._fetch_mix(0, 4 * sr)
+    assert abs(m[sr // 2, 0]) < 1e-6 and abs(m[int(2.5 * sr), 0]) < 1e-6, "hidden parts are silent"
+    assert abs(m[int(1.5 * sr), 0] - 0.5) < 1e-6 and abs(m[int(3.5 * sr), 0] - 0.5) < 1e-6, "the rest is heard"
+    assert abs(m[sr, 0]) < 1e-6 and 0 < m[sr + 100, 0] < 0.5, "a short fade at the cut"
+    assert abs(m[4 * sr - 1, 0] - 0.5) < 1e-6, "no fade at the track's own end"
+    b = p.mix_block(int(2.5 * sr), 10)                          # rendered buffers follow too
+    assert np.allclose(b, 0), b[:, 0]
+    assert np.array_equal(t.orig, keep), "the audio itself is never changed"
+    t.set_segments([(0, 4 * sr)])                               # dragged back out: all of it again
+    assert not t.edited() and np.allclose(p._fetch_mix(0, 4 * sr), 0.5)
+    t.set_segments([(sr, 2 * sr), (3 * sr, 4 * sr)])
+    t.set_automation(True, [(0.0, 1.0), (4.0, 0.0)])            # cuts and automation together
+    m = p._fetch_mix(0, 4 * sr)
+    assert abs(m[int(2.5 * sr), 0]) < 1e-6 and abs(m[int(1.5 * sr), 0] - 0.5 * 0.625) < 1e-3
+    t.set_automation(False)
+    d = Path(tempfile.mkdtemp(prefix="nish-cut-"))
+    for mode, dst in (("mix", d / "m.wav"), ("each", d / "each")):
+        y = engine.decode(engine.export([t], [1.0], 1.0, 1.0, 0, mode, "WAV", dst)[0])
+        assert len(y) == 4 * sr, "the export keeps the timeline"
+        assert abs(y[sr // 2, 0]) < 1e-3 and abs(y[int(2.5 * sr), 0]) < 1e-3 and abs(y[int(1.5 * sr), 0] - 0.5) < 1e-3
+    t.set_segments([])                                          # every part removed: silent
+    assert np.allclose(p._fetch_mix(0, 100), 0)
+    t.set_segments([(-50, sr), (sr // 2, 9 * sr)])              # clipped to the track, no overlaps
+    assert t.segments == [(0, sr), (sr, 4 * sr)], t.segments
+    p.close()
+    ok("trim and split: hidden parts silent live, rendered and in exports; audio and timeline untouched")
+
+
 def main(out_dir=None):
     out = Path(out_dir or tempfile.mkdtemp(prefix="nish-test-"))
     out.mkdir(parents=True, exist_ok=True)
@@ -299,6 +341,7 @@ def main(out_dir=None):
         ok("all-muted export is refused")
     p.close()
     test_automation(ok)
+    test_segments(ok)
     print("ENGINE TESTS PASSED")
     return 0
 

@@ -105,6 +105,11 @@ class TracksMixin:
                     lane.set_automation(bool(a.get("on")), [(float(x), float(y)) for x, y in a["points"]])
                 except (TypeError, ValueError):
                     pass
+            if t.get("segments") is not None:
+                try:
+                    self.set_parts(track, [(float(x) * engine.SR, float(y) * engine.SR) for x, y in t["segments"]])
+                except (TypeError, ValueError):
+                    pass
             self.refresh_lanes()
         self.refresh_all()
         if self.auto and not (self._restore and self.auto_result):
@@ -307,11 +312,19 @@ class TracksMixin:
         return "break"
 
     def remove_lane(self, lane):
+        index, colors = self._take_out(lane)
+        self.record(("remove", index, lane.track, colors, f"{lane.track.label} removed"))
+        self._show_undo(f"{lane.track.label} removed")
+
+    def _take_out(self, lane):
+        """The lane goes; its track (with everything set on it) is kept for Undo."""
         if self.vol_pop is not None and self.vol_pop.lane is lane:
             self.close_vol_pop()
         self.hide_auto_tip()
         if self.selected is lane:
             self.selected = None
+        if self.cut_sel and self.cut_sel[0] is lane.track:
+            self.cut_sel = None
         index = self.lanes.index(lane)
         self.player.remove(lane.track)
         lane.destroy()
@@ -319,8 +332,7 @@ class TracksMixin:
         self.refresh_all()
         if self.auto:
             self.start_analysis()
-        self._removed = (index, lane.track, (lane.color, lane.dim))
-        self._show_undo(f"{lane.track.label} removed")
+        return index, (lane.color, lane.dim)
 
     # ----- undo a removed track -----
     UNDO_MS = 8000
@@ -351,12 +363,19 @@ class TracksMixin:
             t.destroy()
 
     def undo_remove(self):
-        """Put the last removed track back where it was, as it was (volume, mute, solo, automation)."""
-        removed, self._removed = getattr(self, "_removed", None), None
+        """The notice's Undo: the last removed track back where it was, as it was (volume, mute, solo,
+        automation, its parts)."""
         self._hide_undo()
-        if not removed:
-            return False
-        index, track, colors = removed
+        for k in range(len(self.history) - 1, -1, -1):
+            if self.history[k][0] == "remove":
+                entry = self.history.pop(k)
+                self._apply(entry, back=True)
+                self.redo_stack.append(entry)
+                self._update_title()
+                return True
+        return False
+
+    def _put_back(self, index, track, colors):
         lane = Lane(self, self.lanes_box, track, colors)
         index = min(index, len(self.lanes))
         self.lanes.insert(index, lane)
@@ -371,11 +390,11 @@ class TracksMixin:
         self.refresh_all()
         if self.auto:
             self.start_analysis()
-        return True
+        return lane
 
     def clear_all(self):
-        self._removed = None
         self._hide_undo()
+        self.reset_editing()
         self.close_vol_pop()
         self.hide_auto_tip()
         self.player.clear()
@@ -448,8 +467,7 @@ class TracksMixin:
                 if fw >= 1:
                     c.create_line(x0, 29, x0 + fw, 3, fill=ACCENT_SOFT, width=1)
                     c.create_line(x1 - fw, 3, x1, 29, fill=ACCENT_SOFT, width=1)
-            sp = self.player.speed
-            label = f"{fmt_time(r[0] / engine.SR / sp)} – {fmt_time(r[1] / engine.SR / sp)}"
+            label = f"{self.position_label(r[0])} – {self.position_label(r[1])}"
             if x1 - x0 > 110:
                 lw = c.tk.call("font", "measure", (MONO, 9), label)
                 c.create_text((x0 + x1) / 2, 15, text=label, fill=ACCENT_SOFT if on else MUTED,
@@ -475,6 +493,10 @@ class TracksMixin:
                 last_end = x + 3 + nw + 6
             self._section_hits.append((x, nxt, i))
         time_y = 20 if secs else 14
+        if self.beats_on():
+            self._draw_bars(c, span, time_y, busy)
+            self._ruler_len = self._ruler_key()
+            return
         step = next((s for s in (5, 10, 15, 20, 30, 60, 120, 300) if dur / s <= 9), 600)
         t = 0
         while t <= dur:
@@ -487,6 +509,30 @@ class TracksMixin:
                 c.create_text(x + 3, time_y, text=txt, anchor="w", fill=MUTED, font=(MONO, 9))
             t += step
         self._ruler_len = self._ruler_key()
+
+    def _draw_bars(self, c, span, y, busy):
+        """Bars and beats: a mark on every bar (a small one on every beat when there is room), bar
+        numbers as often as they fit."""
+        g = self.grid()
+        dur = self.player.source_length() / engine.SR
+        if dur <= 0:
+            return
+        px = span / dur                                    # pixels per second
+        bar_s = 60.0 / g.bpm * g.per_bar
+        every = next((k for k in (1, 2, 4, 8, 16, 32, 64) if bar_s * k * px >= 30), 128)
+        if 60.0 / g.bpm * px >= 7:
+            for t in g.beat_times(0.0, dur):
+                x = 8 + t * px
+                c.create_line(x, 26, x, 29, fill=BORDER2)
+        for t, bar in g.bars(0.0, dur):
+            x = 8 + t * px
+            c.create_line(x, 21, x, 29, fill=CONTROL2 if (bar - 1) % every == 0 else BORDER2)
+            if (bar - 1) % every:
+                continue
+            txt = str(bar)
+            tw = c.tk.call("font", "measure", (MONO, 9), txt)
+            if not any(x + 3 < b1 and x + 3 + tw > b0 for b0, b1 in busy):
+                c.create_text(x + 3, y, text=txt, anchor="w", fill=MUTED, font=(MONO, 9))
 
     def _sections(self):
         """The project's sections that start inside the song, in time order."""
@@ -527,7 +573,8 @@ class TracksMixin:
         """What the ruler depends on; it is redrawn when this changes (also the waveform width, which
         is only known once the first lane has been laid out)."""
         p = self.player
-        return p.length(), p.region, p.loop, p.loop_fade, self._ruler_span(), len(getattr(self, "sections", None) or [])
+        return (p.length(), p.region, p.loop, p.loop_fade, self._ruler_span(),
+                len(getattr(self, "sections", None) or []), self.beats_on(), self._meta_ver)
 
     def refresh_region(self):
         self.draw_ruler()

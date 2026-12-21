@@ -6,6 +6,7 @@ import tkinter as tk
 import customtkinter as ctk
 import numpy as np
 
+import editing
 import engine
 from theme import *  # noqa: F401,F403
 from widgets import ForkSwitch, MasterFader, ctrl_reset, hover_hint  # noqa: F401
@@ -98,6 +99,7 @@ class Lane:
         self.canvas.bind("<B1-Motion>", self._motion)
         self.canvas.bind("<ButtonRelease-1>", self._release)
         self.canvas.bind("<Double-Button-1>", self._double)
+        self.canvas.bind("<Alt-Button-1>", self._split_click)       # the scissors
         self.canvas.bind("<Motion>", self._hover)
         self.canvas.bind("<Leave>", lambda e: self._hide_tip())
         for w in (self.dot, volrow, self.vol_name, self.vol_lbl):
@@ -123,6 +125,8 @@ class Lane:
         self.line = ctk.CTkFrame(self.frame, fg_color=BORDER, height=1, corner_radius=0)
         self.line.grid(row=1, column=0, columnspan=2, sticky="ew")
         self.bars = []
+        self.heard = []            # per bar: is that part of the track heard (not trimmed away)?
+        self._trim = None          # an edge being dragged
         self.played = 0
         self.silent = False
         self.playhead = None
@@ -142,6 +146,7 @@ class Lane:
         if on != self.hot:
             self.hot = on
             self.refresh_buttons()
+            self.draw_cuts()
 
     def _check_hot(self):
         """Leave also fires when the mouse moves onto a child widget: look where it really is."""
@@ -377,7 +382,24 @@ class Lane:
         self._cols = key
         c = self.canvas
         for i, b in enumerate(self.bars):
-            c.itemconfigure(b, fill=bright if i < self.played else dim)
+            c.itemconfigure(b, fill=self._fill(i, bright, dim))
+
+    def _fill(self, i, bright, dim):
+        """A bar's colour: played or not yet, and faint where the track is trimmed away."""
+        if i < len(self.heard) and not self.heard[i]:
+            return blend(dim, self.bg(), 0.72)
+        return bright if i < self.played else dim
+
+    def _hear_bars(self):
+        """Which bars are heard: the middle of each one inside a part of the track."""
+        n = len(self.bars)
+        if not n:
+            self.heard = []
+            return
+        N, L = self._src_n(), len(self.track.orig)
+        segs = self.track.segments
+        mids = [(i + 0.5) * N / n for i in range(n)]
+        self.heard = [m < L and any(a <= m < b for a, b in segs) for m in mids]
 
     def draw(self):
         c = self.canvas
@@ -388,22 +410,119 @@ class Lane:
         bright, dim = self.colors()
         self._cols = (bright, dim)
         self.bars = []
-        idx = len(pk) * np.arange(n + 1) // n
+        # bar i covers the same stretch of the timeline in every lane (a shorter track ends early)
+        N, L = self._src_n(), max(1, len(self.track.orig))
+        idx = (np.arange(n + 1) * (N / n) * len(pk) / L).astype(np.int64)
         mid = h / 2
         frac = self.app.player.position()
         self.played = int(frac * n)
         self.band = c.create_rectangle(0, 0, 0, 0, width=0, fill=WAVE)
+        self.bars = [None] * n
+        self._hear_bars()
         for i in range(n):
-            seg = pk[idx[i]:max(idx[i] + 1, idx[i + 1])]
+            seg = pk[min(len(pk), idx[i]):min(len(pk), max(idx[i] + 1, idx[i + 1]))]
             v = float(seg.max()) if len(seg) else 0.0
-            bh = max(1.5, v * (mid - min(10, h / 6)))
+            bh = max(1.5, v * (mid - min(10, h / 6))) if len(seg) else 0.0
             x0 = 8 + i * self.BAR
-            self.bars.append(c.create_rectangle(x0, mid - bh, x0 + self.BAR - 1, mid + bh, width=0,
-                                                fill=bright if i < self.played else dim, tags="bar"))
+            self.bars[i] = c.create_rectangle(x0, mid - bh, x0 + self.BAR - 1, mid + bh, width=0,
+                                              fill=self._fill(i, bright, dim), tags="bar")
         x = 8 + frac * n * self.BAR
         self.playhead = c.create_line(x, 0, x, h, fill=PLAYHEAD, width=2, tags="playhead")
         self.update_band()
         self.draw_auto()
+        self.draw_cuts()
+
+    # --- parts: trim from the edges, Alt+click splits, a selected part can be removed ---
+    def _src_n(self):
+        return max(1, self.app.player.source_length())
+
+    def _x_of(self, p):
+        return 8 + max(1, len(self.bars) * self.BAR) * p / self._src_n()
+
+    def _p_of(self, x):
+        span = max(1, len(self.bars) * self.BAR)
+        return max(0.0, min(1.0, (x - 8) / span)) * self._src_n()
+
+    def parts_changed(self):
+        """The track's parts changed (trim, split, remove, undo): bars and edges follow."""
+        self._hear_bars()
+        self._cols = None
+        self.recolor()
+        self.draw_cuts()
+
+    def draw_cuts(self):
+        """The parts' edges (once the track is edited), their handles (mouse over the lane or selected)
+        and the selected part's outline."""
+        c = self.canvas
+        c.delete("cut")
+        if not self.bars:
+            return
+        t, h, bg = self.track, c.winfo_height(), self.bg()
+        sel = self.app.cut_sel
+        show = self.shows_tools() or self._trim is not None
+        edge = blend(self.color, bg, 0.45)
+        hh = max(8, h * 0.2)
+        for i, (a, b) in enumerate(t.segments):
+            xa, xb = self._x_of(a), self._x_of(b)
+            if sel and sel[0] is t and sel[1] == i:
+                c.create_rectangle(xa + 1, 1, xb - 1, h - 1, outline=ACCENT, width=2, tags="cut")
+            if t.edited():
+                c.create_line(xa, 0, xa, h, fill=edge, tags="cut")
+                c.create_line(xb, 0, xb, h, fill=edge, tags="cut")
+            if show:
+                c.create_rectangle(xa, h / 2 - hh, xa + 5, h / 2 + hh, width=0, fill=self.color, tags="cut")
+                c.create_rectangle(xb - 5, h / 2 - hh, xb, h / 2 + hh, width=0, fill=self.color, tags="cut")
+        c.tag_raise("auto")
+        c.tag_raise("playhead")
+
+    def _edges_at(self, x):
+        """The part edges within reach of x: [(part, "a" start | "b" end)], the nearest first."""
+        found = []
+        for i, (a, b) in enumerate(self.track.segments):
+            for side, p in (("a", a), ("b", b)):
+                d = abs(self._x_of(p) - x)
+                if d <= 6:
+                    found.append((d, i, side))
+        if not found:
+            return []
+        best = min(d for d, _, _ in found)
+        return [(i, side) for d, i, side in found if d - best < 1]
+
+    def _part_at(self, p):
+        return next((i for i, (a, b) in enumerate(self.track.segments) if a <= p < b), None)
+
+    def _trim_move(self, e):
+        d = self._trim
+        if d["pick"] is None:
+            if abs(e.x - d["x"]) < 2:
+                return
+            # where two parts meet: to the left trims the left one's end, to the right the right one's start
+            want = "b" if e.x < d["x"] else "a"
+            d["pick"] = next((c for c in d["cands"] if c[1] == want), d["cands"][0])
+        i, side = d["pick"]
+        segs = list(d["before"])
+        a, b = segs[i]
+        p = self._p_of(e.x)
+        m = editing.MIN_PART * engine.SR
+        snap = editing.SNAP_PX * self._src_n() / max(1, len(self.bars) * self.BAR)
+        if side == "a":
+            lo = segs[i - 1][1] if i > 0 else 0
+            a = lo if p - lo < snap else max(lo, min(b - m, p))      # snapped: no gap, no fade
+            shown = a
+        else:
+            hi = segs[i + 1][0] if i + 1 < len(segs) else len(self.track.orig)
+            b = hi if hi - p < snap else min(hi, max(a + m, p))
+            shown = b
+        segs[i] = (a, b)
+        self.app.set_parts(self.track, segs)
+        x = self._x_of(shown)
+        self.app.show_auto_tip(self, x, self.canvas.winfo_height() / 2, self.app.position_label(shown))
+
+    def _split_click(self, e):
+        self.app.select(self)
+        if self.app.split_at(self.track, self._p_of(e.x)):
+            self.app.select_part(None)
+        return "break"
 
     # --- automation line ---
     def _dur(self):
@@ -472,6 +591,13 @@ class Lane:
         if self._near_edge(c, e):
             c.configure(cursor="sb_v_double_arrow")
             return
+        if editing.alt_held(e):
+            c.configure(cursor=self.app.scissors())
+            return
+        if self._edges_at(e.x) and not (self.track.auto_on and self._point_at(e) is not None):
+            c.configure(cursor="sb_h_double_arrow")
+            self._hide_tip()
+            return
         if self.track.auto_on and self._pt_drag is None:
             i = self._point_at(e)
             if i is not None:
@@ -489,6 +615,12 @@ class Lane:
             self._resizing = True
             self.app.resize_start(self, e)
             return
+        cands = self._edges_at(e.x)
+        if cands and not (self.track.auto_on and self._point_at(e) is not None):
+            self._trim = {"cands": cands, "x": e.x, "before": list(self.track.segments),
+                          "pick": cands[0] if len(cands) == 1 else None}
+            self.draw_cuts()
+            return
         if self.track.auto_on:
             i = self._point_at(e)
             if i is None and self._near_line(e):
@@ -504,10 +636,17 @@ class Lane:
                 self._show_tip(i)
                 return
         self._seek(e)
+        p = self._p_of(e.x)
+        self.app.select_part(self.track, self._part_at(p) if len(self.track.segments) > 1 else None)
 
     def _motion(self, e):
         if self._resizing:
             self.app.resize_move(e)
+            return
+        if self._trim is not None:
+            self._trim_move(e)
+            return
+        if editing.alt_held(e):           # Alt+click splits; a twitch of the mouse doesn't seek
             return
         if self._pt_drag is not None:
             pts = list(self.track.auto_pts)
@@ -531,6 +670,12 @@ class Lane:
         if self._resizing:
             self._resizing = False
             self.app.resize_end()
+            return
+        if self._trim is not None:
+            d, self._trim = self._trim, None
+            self.app.hide_auto_tip()
+            self.app.record_parts(self.track, d["before"], self.track.segments, "Trim")
+            self.draw_cuts()
             return
         if self._pt_drag is not None:
             self._pt_drag = None
@@ -576,10 +721,9 @@ class Lane:
         if new != self.played:
             bright, dim = self.colors()
             lo, hi = sorted((self.played, new))
-            col = bright if new > self.played else dim
-            for i in range(lo, min(hi, n)):
-                self.canvas.itemconfigure(self.bars[i], fill=col)
             self.played = new
+            for i in range(lo, min(hi, n)):
+                self.canvas.itemconfigure(self.bars[i], fill=self._fill(i, bright, dim))
         x = 8 + frac * n * self.BAR
         self.canvas.coords(self.playhead, x, 0, x, self.canvas.winfo_height())
 

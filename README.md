@@ -20,6 +20,15 @@ click **More info → Run anyway**.
   Click a waveform to jump there.
 - **Rename tracks** by double-clicking the name (a single click selects the track). The file
   itself is never renamed; the app just remembers the name you gave it.
+- **Bars and beats**: click the time under the waveforms to switch the timeline between minutes and
+  seconds and bars and beats. A song analysed by Notbanken brings its own beats and shows bars by
+  itself. Type a tempo in the **BPM** box next to the track count for a steady beat (over a song's own
+  beats too, from its first bar); empty the box to get the song's beats back.
+- **Trim and split, without touching the audio**: drag a track's left or right edge inward to hide its
+  beginning or end, and back out to bring it back. Hold **Alt** (the pointer becomes scissors) and click
+  a track to split it there; each part gets its own edges. Click a part and press **Delete** to silence
+  it. The audio files never change and nothing moves on the timeline: it only changes what you hear,
+  also in exports, and it is saved with the project.
 - **Speed** (0.5×–1.5×) and **Pitch** (±6 semitones) for all tracks together, without one
   changing the other. You hear the change straight away while you drag; a moment after you
   let go, a high-quality version (Rubber Band) takes over seamlessly at the same spot.
@@ -124,7 +133,8 @@ click **More info → Run anyway**.
 
 Keyboard: **Space** play/pause, **Enter** (or **Home**) back to the start, **Ctrl+S** save the project,
 **S** / **M** solo / mute the selected track (**Ctrl+click** on S: solo only that track), **L** loop on/off,
-**Ctrl+Z** brings back a track you just removed (also **Undo** in the notice that appears). Buttons show
+**Ctrl+Z** undoes trims, splits, removed parts and removed tracks (also **Undo** in the notice that appears),
+**Ctrl+Y** or **Ctrl+Shift+Z** redoes, **Delete** silences the selected part. Buttons show
 their shortcut when you rest the mouse on them; a track's **A** and **×** show while the mouse is over it.
 
 ## Building it yourself
