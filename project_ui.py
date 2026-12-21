@@ -1,11 +1,13 @@
 """Projects in the main window: open / save / recent list (the ▾ under Open…) and the window title."""
 import os
+import time
 import traceback
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+import editing
 import engine
 import project
 import theme
@@ -103,6 +105,7 @@ class ProjectMixin:
                      "end": r and round(r[1] / engine.SR, 3), "fade": self.player.loop_fade},
             "master": round(self.fader.pos, 4),
             **({"sections": self.sections} if getattr(self, "sections", None) else {}),
+            **({"sections_sent": self.sections_sent} if self.sections_sent else {}),   # to Notbanken
             **self.song_meta,                       # beats from Notbanken, or the tempo typed here
             **({"timeline": self.timeline} if self.timeline != "auto" else {}),
         }
@@ -140,6 +143,10 @@ class ProjectMixin:
                 filetypes=[("NiSH Player project", "*" + project.EXT)])
             if not path:
                 return False
+        if self.sections_to_send() and editing.notbanken_song(Path(path).parent):
+            if self.ask_send_sections():                   # Notbanken takes them in when it next looks
+                self.sections_sent = int(time.time())
+            self._sections_base = self.sections_sig()
         try:
             path = project.save(path, self.project_state())
         except Exception as e:
@@ -206,6 +213,9 @@ class ProjectMixin:
         if state.get("master") is not None:
             self.fader.set_pos(state["master"])
         self.sections = [dict(x) for x in state.get("sections") or [] if isinstance(x, dict)]   # from Notbanken
+        self._sections_ver += 1
+        self._sections_base = self.sections_sig()
+        self.sections_sent = state.get("sections_sent") if isinstance(state.get("sections_sent"), int) else None
         self.set_song_meta(state)
         self.timeline = state.get("timeline") if state.get("timeline") in ("time", "beats") else "auto"
         self.timeline_changed()

@@ -104,6 +104,14 @@ class BeatGrid:
         lo, hi = int(self.beat_at(t0)) - 1, int(self.beat_at(t1)) + 1
         return [t for t in (self.time_of(i) for i in range(lo, hi + 1)) if t0 <= t <= t1]
 
+    def snap(self, t, bars=False):
+        """t moved to the nearest beat, or to the nearest bar line."""
+        if not bars:
+            return self.time_of(round(self.beat_at(t)))
+        span = 60.0 / self.bpm * self.per_bar * 1.5
+        lines = [x for x, _ in self.bars(t - span, t + span)]
+        return min(lines, key=lambda x: abs(x - t)) if lines else self.snap(t)
+
     def total_bars(self, seconds):
         """How many bars the song has (the bar at its end)."""
         return max(1, self.bar_beat(max(0.0, seconds - 1e-6))[0])

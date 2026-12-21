@@ -101,10 +101,15 @@ click **More info → Run anyway**.
 
 - **Loop area**: drag on the time ruler above the tracks to mark an area; the loop button (next
   to play) plays it over and over, with a short **Fade** at both ends (0–2 s). A click on the
-  ruler still jumps there, and a double-click on the area removes it. With loop on, Export
-  writes only the area. Play and Loop light up a ring around them while they're on.
-- **Song sections**: a project made or analysed by Notbanken shows its sections (Intro, Verse 1,
-  Chorus ...) along the top of the ruler; click a name to loop that section. They are kept in the project.
+  ruler still jumps there, and a double-click on the area removes it. When the song has beats (or
+  the timeline shows bars), the area's edges snap to the nearest beat; hold **Alt** to place them
+  freely. With loop on, Export writes only the area. Play and Loop light up a ring around them while they're on.
+- **Song sections (form tags)**: Intro, Verse 1, Chorus ... along the top of the ruler, from Notbanken
+  or made here. Click a name to loop that section, drag it to move it (onto bar lines; **Shift**: any
+  beat, **Alt**: anywhere), double-click it to rename it, right-click for Rename, Loop and Remove, or
+  right-click anywhere on the ruler to add one. **Ctrl+Z** takes a change back. They are kept in the
+  project. When you save a changed form in a Notbanken song folder, NiSH Player asks whether to send it
+  to Notbanken too, which then puts it into the song, its lyrics and its other projects.
 - **Volume automation**: **A** on a track draws its volume as a line. Click to add a point, drag
   to move it, double-click to delete it. Export follows the line.
 - **Track height**: drag the bottom edge of a track to make all tracks taller or lower; the

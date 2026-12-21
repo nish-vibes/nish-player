@@ -9,6 +9,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
+import editing
 import engine
 import project
 import settings
@@ -239,13 +240,15 @@ class TracksMixin:
 
     def show_auto_tip(self, lane, x, y, text):
         """Value tip over an automation point: popover background, border in the track colour."""
+        self.show_tip_at(lane.canvas, x, y, text, lane.color)
+
+    def show_tip_at(self, c, x, y, text, color):
         r = self.root
         if self.auto_tip is None or not self.auto_tip.winfo_exists():
             self.auto_tip = tk.Label(r, text="", font=(MONO, 9), bg=POPOVER, fg=TEXT, padx=7, pady=2,
                                      highlightthickness=1, bd=0)
         tip = self.auto_tip
-        tip.configure(text=text, highlightbackground=lane.color, highlightcolor=lane.color)
-        c = lane.canvas
+        tip.configure(text=text, highlightbackground=color, highlightcolor=color)
         tip.place(x=c.winfo_rootx() - r.winfo_rootx() + x, y=c.winfo_rooty() - r.winfo_rooty() + y - 10,
                   anchor="s")
         tip.lift()
@@ -450,7 +453,21 @@ class TracksMixin:
         n = self.player.source_length() or 1
         return 8 + self._ruler_span() * p / n
 
+    def ruler_scale(self):
+        """Windows display scaling: the ruler is drawn for 100 % and stretched up and down to it (its
+        text already grows with the scaling)."""
+        try:
+            return ctk.ScalingTracker.get_widget_scaling(self.root)
+        except Exception:
+            return 1.0
+
     def draw_ruler(self):
+        self._draw_ruler()
+        s = self.ruler_scale()
+        if abs(s - 1) > 0.01:
+            self.ruler.scale("all", 0, 0, 1, s)
+
+    def _draw_ruler(self):
         c = self.ruler
         c.delete("all")
         n = self.player.length()
@@ -471,15 +488,7 @@ class TracksMixin:
                 if fw >= 1:
                     c.create_line(x0, 29, x0 + fw, 3, fill=ACCENT_SOFT, width=1)
                     c.create_line(x1 - fw, 3, x1, 29, fill=ACCENT_SOFT, width=1)
-            label = f"{self.position_label(r[0])} – {self.position_label(r[1])}"
-            if x1 - x0 > 110:
-                lw = c.tk.call("font", "measure", (MONO, 9), label)
-                c.create_text((x0 + x1) / 2, 15, text=label, fill=ACCENT_SOFT if on else MUTED,
-                              font=(MONO, 9))
-                busy = [((x0 + x1) / 2 - lw / 2 - 8, (x0 + x1) / 2 + lw / 2 + 8)]
-            else:
-                busy = []
-            busy += [(x0 - 4, x0 + 4), (x1 - 4, x1 + 4)]       # the loop's edges
+            busy = [(x0 - 4, x0 + 4), (x1 - 4, x1 + 4)]       # the loop's edges
         else:
             busy = []
         # song sections (Verse, Chorus ... from Notbanken): names along the top, click one to loop it
@@ -539,21 +548,22 @@ class TracksMixin:
                 c.create_text(x + 3, y, text=txt, anchor="w", fill=MUTED, font=(MONO, 9))
 
     def _sections(self):
-        """The project's sections that start inside the song, in time order."""
+        """The project's sections that start inside the song, in time order ("_i": the index in
+        self.sections)."""
         dur = self.player.source_length() / engine.SR
         out = []
-        for s in getattr(self, "sections", None) or []:
+        for i, s in enumerate(getattr(self, "sections", None) or []):
             try:
                 t = float(s["t"])
             except (KeyError, TypeError, ValueError):
                 continue
             if 0 <= t < dur:
-                out.append({**s, "t": t})
+                out.append({**s, "t": t, "_i": i})
         return sorted(out, key=lambda s: s["t"])
 
     def _section_at(self, x, y):
         """The section whose name strip (the top of the ruler) is under the mouse, or None."""
-        if y > 13 or self._ruler_hit(x) in ("a", "b"):
+        if y > 13 * self.ruler_scale() or self._ruler_hit(x) in ("a", "b"):
             return None
         for x0, x1, i in getattr(self, "_section_hits", []):
             if x0 <= x < x1:
@@ -578,7 +588,7 @@ class TracksMixin:
         is only known once the first lane has been laid out)."""
         p = self.player
         return (p.length(), p.region, p.loop, p.loop_fade, self._ruler_span(),
-                len(getattr(self, "sections", None) or []), self.beats_on(), self._meta_ver)
+                self._sections_ver, self.beats_on(), self._meta_ver)
 
     def refresh_region(self):
         self.draw_ruler()
@@ -598,9 +608,21 @@ class TracksMixin:
             return "move"
         return None
 
+    def _ruler_hint(self):
+        try:
+            x = self.ruler.winfo_pointerx() - self.ruler.winfo_rootx()
+            y = self.ruler.winfo_pointery() - self.ruler.winfo_rooty()
+        except tk.TclError:
+            return None
+        if not self.lanes:
+            return None
+        if self._section_at(x, y) is not None:
+            return "Click: loop it  ·  Drag: move it  ·  Double-click: rename  ·  Right-click: more"
+        return "Drag: mark a loop  ·  Right-click: add a section  ·  Ctrl+click: time or bars"
+
     def _ruler_hover(self, e):
         if self._section_at(e.x, e.y) is not None:
-            self.ruler.configure(cursor="hand2")
+            self.ruler.configure(cursor="sb_h_double_arrow" if self._rdrag else "hand2")
             return
         hit = self._ruler_hit(e.x)
         self.ruler.configure(cursor={"a": "sb_h_double_arrow", "b": "sb_h_double_arrow", "move": "fleur"
@@ -619,23 +641,57 @@ class TracksMixin:
         if not d["moved"] and abs(e.x - d["x"]) < 4:
             return
         d["moved"] = True
+        if d.get("section") is not None:
+            self._move_section(d, e)
+            return
         hit, r = d["hit"], d["region"]
+        free = editing.alt_held(e)                      # Alt: no snapping to the beats
+
+        def at(x):
+            return self.snap_src(self._x_to_src(x), free=free)
         if hit == "a":
-            self.player.set_region(self._x_to_src(e.x), r[1])
+            self.player.set_region(at(e.x), r[1])
         elif hit == "b":
-            self.player.set_region(r[0], self._x_to_src(e.x))
+            self.player.set_region(r[0], at(e.x))
         elif hit == "move":
             delta = self._x_to_src(e.x) - self._x_to_src(d["x"])
+            delta = self.snap_src(r[0] + delta, free=free) - r[0]
             n = self.player.source_length()
             delta = max(-r[0], min(n - r[1], delta))
             self.player.set_region(r[0] + delta, r[1] + delta)
         else:
-            self.player.set_region(self._x_to_src(d["x"]), self._x_to_src(e.x))
+            self.player.set_region(at(d["x"]), at(e.x))
         self.refresh_region()
+
+    def _move_section(self, d, e):
+        """Drag a section along the ruler: onto bar lines (Shift: any beat; Alt: anywhere), never past
+        its neighbours."""
+        secs = self._sections()
+        vis = d["section"]
+        if not 0 <= vis < len(secs):
+            return
+        if "before" not in d:
+            d["before"] = [dict(s) for s in self.sections]
+        src = self.snap_src(self._x_to_src(e.x), bars=not editing.shift_held(e), free=editing.alt_held(e))
+        t = src / engine.SR
+        lo = secs[vis - 1]["t"] + 0.05 if vis > 0 else 0.0
+        hi = secs[vis + 1]["t"] - 0.05 if vis + 1 < len(secs) else self.player.source_length() / engine.SR - 0.05
+        t = max(lo, min(hi, t))
+        self.sections[secs[vis]["_i"]]["t"] = round(t, 3)
+        self._sections_ver += 1
+        self.draw_ruler()
+        x = self._src_to_x(t * engine.SR)
+        self.show_tip_at(self.ruler, x, 4, f"{secs[vis]['label']}  {self.position_label(t * engine.SR)}", ACCENT)
 
     def _ruler_release(self, e):
         d, self._rdrag = self._rdrag, None
         if not d:
+            return
+        if "before" in d:                                # a section was moved: one step to undo
+            self.hide_auto_tip()
+            after = [dict(s) for s in self.sections]
+            self.sections = d["before"]
+            self.set_sections(after, "Move section")
             return
         if not d["moved"]:
             if d.get("section") is not None:
@@ -644,7 +700,14 @@ class TracksMixin:
                 self.seek(self._x_to_src(e.x) / max(1, self.player.source_length()))
 
     def _ruler_double(self, e):
-        """Double-click inside the loop area (or on its edges) removes it."""
+        """Double-click on a section's name renames it; inside the loop area (or on its edges) it removes
+        the loop."""
+        vis = self._section_at(e.x, getattr(e, "y", 99))
+        if vis is not None:
+            j = self.section_index(vis)
+            self.ask_section_name(e.x, editing.base_label(self.sections[j]["label"]),
+                                  lambda v: self.rename_section(j, v))
+            return "break"
         if self._ruler_hit(e.x):
             self.player.set_region(None, None)
             self.refresh_region()

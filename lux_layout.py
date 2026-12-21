@@ -57,6 +57,15 @@ def glow_image(w, h):
 class LuxLayoutMixin:
     """Lux layout (part of App)."""
 
+    def _lux_short(self):
+        """A short screen (1080p at 150 %: 720 points high): a lower song header and a tighter Speed &
+        Pitch panel, so nothing has to be scrolled to."""
+        r = self.root
+        try:
+            return r.winfo_screenheight() / ctk.ScalingTracker.get_window_scaling(r) < 820
+        except Exception:
+            return False
+
     def _build_ui_lux(self):
         self.root.configure(fg_color=BG)
         self._build_header_lux()
@@ -168,7 +177,9 @@ class LuxLayoutMixin:
 
     # ----- song header -----
     def _build_hero(self, parent):
-        c = self.hero = tk.Canvas(parent, height=168, bg=BG, highlightthickness=0)
+        self._hero_h = 116 if self._lux_short() else 168
+        c = self.hero = tk.Canvas(parent, height=round(self._hero_h * self.ruler_scale()), bg=BG,
+                                  highlightthickness=0)
         c.grid(row=0, column=0, columnspan=2, sticky="ew", padx=(0, 0), pady=(0, 8))
         # stretch the canvas over the whole width (the glow starts at the window's edge)
         c.grid_configure(padx=(0, 0))
@@ -194,25 +205,27 @@ class LuxLayoutMixin:
             pass
         v = self._hero
         disp = theme.lux_display_family()
-        c.create_text(0, 44, text=v["kicker"], anchor="w", fill=ACCENT_SOFT, font=(theme.UI, 9, "bold"))
-        c.create_text(0, 92, text=v["title"], anchor="w", fill=TEXT, font=(disp, 34, "bold"))
-        c.create_text(0, 136, text=v["artist"], anchor="w", fill=TEXT2, font=(theme.UI, 12))
+        sc = self.ruler_scale()                         # Windows display scaling (the text grows by itself)
+        k = h / 168                                     # (a lower header on short screens)
+        big = 34 if k / sc > 0.9 else 28
+        c.create_text(0, 44 * k, text=v["kicker"], anchor="w", fill=ACCENT_SOFT, font=(theme.UI, 9, "bold"))
+        c.create_text(0, 92 * k, text=v["title"], anchor="w", fill=TEXT, font=(disp, big, "bold"))
+        c.create_text(0, 136 * k, text=v["artist"], anchor="w", fill=TEXT2, font=(theme.UI, 12))
+        # the song's facts: always there, each in its own place (a dash while it isn't known)
+        num = (theme.lux_numeral_family(), 22 if k / sc > 0.9 else 20)
+        lab = (theme.UI, 9, "bold")
         x = w
+        widest = {"Key": "F# minor  ▾", "BPM": "000", "Length": "00:00"}
         for key in ("Key", "BPM", "Length"):           # laid out from the right: Length | BPM | Key
-            if not v.get(key):
-                continue
             # the key can be set by hand: click it
-            text = v[key] + ("  ▾" if key == "Key" and getattr(self, "lanes", None) else "")
-            val_w = c.tk.call("font", "measure", (theme.lux_numeral_family(), 22), text)
+            text = (v.get(key) or "–") + ("  ▾" if key == "Key" and getattr(self, "lanes", None) else "")
             label_text = "KEY · SET BY YOU" if key == "Key" and self._manual_key() else key.upper()
-            lab_w = c.tk.call("font", "measure", (theme.UI, 9, "bold"), label_text)
-            col = max(val_w, lab_w)
+            col = max(c.tk.call("font", "measure", num, t) for t in (text, widest[key]))
+            col = max(col, c.tk.call("font", "measure", lab, label_text))
             tags = ("key",) if key == "Key" else ()
-            c.create_text(x - col, 104, text=label_text, anchor="w", fill=ACCENT_SOFT, font=(theme.UI, 9, "bold"),
-                          tags=tags)
-            c.create_text(x - col, 132, text=text, anchor="w", fill=TEXT, font=(theme.lux_numeral_family(), 22),
-                          tags=tags)
-            x -= col + 40
+            c.create_text(x - col, 104 * k, text=label_text, anchor="w", fill=ACCENT_SOFT, font=lab, tags=tags)
+            c.create_text(x - col, 132 * k, text=text, anchor="w", fill=TEXT, font=num, tags=tags)
+            x -= col + 40 * sc
         c.tag_bind("key", "<Button-1>", lambda e: self.key_menu(e.x_root, e.y_root))
         c.tag_bind("key", "<Enter>", lambda e: c.configure(cursor="hand2"))
         c.tag_bind("key", "<Leave>", lambda e: c.configure(cursor=""))
@@ -235,9 +248,9 @@ class LuxLayoutMixin:
             v["title"], v["artist"] = title or "Untitled", artist
             v["Length"] = fmt_time(self.player.length() / engine.SR) if self.player.length() else "–"
             bpm = self.song_bpm()          # as it sounds: with the speed, like the key follows the pitch
-            v["BPM"] = (f"{bpm:.0f}" if abs(bpm - round(bpm)) < 0.05 else f"{bpm:.1f}") if bpm else ""
+            v["BPM"] = (f"{bpm:.0f}" if abs(bpm - round(bpm)) < 0.05 else f"{bpm:.1f}") if bpm else "–"
         else:
-            v["BPM"] = ""
+            v["BPM"] = "–"
             v.update(kicker="NO TRACKS YET", title="Drop a song to begin",
                      artist="Or click Split song to get one from YouTube.", Length="–")
         v["Key"] = self._lux_key()
@@ -328,7 +341,8 @@ class LuxLayoutMixin:
         self.compact_btn.grid(row=0, column=3, padx=(0, 4))
         self._style_compact()
         self.build_timeline_controls(cnt)      # [tempo BPM] [Time | Beats]
-        self.ruler = tk.Canvas(ruler, height=30, bg=BG, highlightthickness=0, cursor="xterm")
+        self.ruler = tk.Canvas(ruler, height=round(30 * self.ruler_scale()),
+                               bg=BG, highlightthickness=0, cursor="xterm")
         self.ruler.grid(row=0, column=1, sticky="ew", padx=(0, Lane.LUX_INSET + 8))
         self.ruler.bind("<Configure>", lambda e: self.draw_ruler())
         self.ruler.bind("<Button-1>", self._ruler_press)
@@ -350,16 +364,19 @@ class LuxLayoutMixin:
 
     # ----- speed & pitch panel -----
     def _build_tune(self, parent):
+        short = self._lux_short()
         p = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=20, width=340)
-        p.grid(row=1, column=1, sticky="ns", padx=(24, 0), pady=(40, 0))
+        # beside the tracks and the transport, down to the bottom: room for all of it at 150 % scaling
+        p.grid(row=1, column=1, rowspan=2, sticky="ns", padx=(24, 0), pady=(6 if short else 40, 0))
         p.grid_propagate(False)
         p.pack_propagate(False)
-        # scrolls when the window is short (e.g. 1080p at 150 % display scaling)
-        inner = ctk.CTkScrollableFrame(p, fg_color="transparent", scrollbar_button_color=CARD,
-                                       scrollbar_button_hover_color=BORDER2)
-        inner.pack(fill="both", expand=True, padx=(16, 4), pady=14)
+        # scrolls only when the window is made smaller than the screen allows for
+        inner = self.tune_scroll = ctk.CTkScrollableFrame(p, fg_color="transparent", scrollbar_button_color=CARD,
+                                                          scrollbar_button_hover_color=BORDER2)
+        inner.pack(fill="both", expand=True, padx=(16, 4), pady=10 if short else 14)
+        gap = 10 if short else 22
 
-        def block(title, lo, hi, steps, value, command, big=40):
+        def block(title, lo, hi, steps, value, command, big=32 if short else 40):
             top = ctk.CTkFrame(inner, fg_color="transparent")
             top.pack(fill="x")
             label(top, title).pack(side="left", anchor="s", pady=(0, 8))
@@ -369,12 +386,12 @@ class LuxLayoutMixin:
                                progress_color=TEXT, button_color=TEXT, button_hover_color=ACCENT_STRONG,
                                fg_color=BORDER2)
             sl.set(value)
-            sl.pack(fill="x", pady=(6, 22))
+            sl.pack(fill="x", pady=(6, gap))
             return val, sl
 
         self.speed_val, self.speed_slider = block("Speed", 0.5, 1.5, 20, 1.0, self.on_speed)
         self.pitch_val, self.pitch_slider = block("Pitch", -6, 6, 12, 0, self.on_pitch)
-        ctk.CTkFrame(inner, fg_color=SEPARATOR, height=1, corner_radius=0).pack(fill="x", pady=(0, 18))
+        ctk.CTkFrame(inner, fg_color=SEPARATOR, height=1, corner_radius=0).pack(fill="x", pady=(0, gap - 4))
 
         self.fine_card = fc = ctk.CTkFrame(inner, fg_color="transparent")
         fc.pack(fill="x")
@@ -386,7 +403,7 @@ class LuxLayoutMixin:
         self.fine_slider = ctk.CTkSlider(fc, from_=-50, to=50, number_of_steps=100, height=18,
                                          command=self.on_fine)
         self.fine_slider.set(0)
-        self.fine_slider.pack(fill="x", pady=(6, 16))
+        self.fine_slider.pack(fill="x", pady=(6, 10 if short else 16))
         self.fine_scale = ctk.CTkFrame(fc, fg_color="transparent")       # (Dark/Light: the ±50 marks)
         row = ctk.CTkFrame(fc, fg_color="transparent")
         row.pack(fill="x")
@@ -403,7 +420,7 @@ class LuxLayoutMixin:
         self._style_fine()
 
         bottom = ctk.CTkFrame(inner, fg_color="transparent")
-        bottom.pack(fill="x", pady=(24, 0))
+        bottom.pack(fill="x", pady=(6 if short else 24, 0))
         self.busy_lbl = ctk.CTkLabel(bottom, text="", font=font(12), text_color=ACCENT_SOFT, compound="left",
                                      anchor="w", justify="left", wraplength=288)
         self.busy_lbl.pack(fill="x")
@@ -415,7 +432,8 @@ class LuxLayoutMixin:
     # ----- transport: one pill at the bottom -----
     def _build_transport(self, parent):
         bar = ctk.CTkFrame(parent, fg_color=DECK, corner_radius=40, border_width=1, border_color=BORDER2)
-        bar.grid(row=2, column=0, columnspan=2, pady=(16, 0))
+        # under the tracks, at the left (the Speed & Pitch panel has the right side down to the bottom)
+        bar.grid(row=2, column=0, sticky="w", pady=(16, 0))
         tr = ctk.CTkFrame(bar, fg_color="transparent")
         tr.pack(padx=(10, 28), pady=7)
         back = RoundButton(tr, text="", image=icon("back", TEXT, 16), width=44, height=44, corner_radius=22,

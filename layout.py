@@ -18,6 +18,7 @@ class LayoutMixin:
     # ----- layout -----
     def _build_ui(self):
         self.hero_title = None                   # (the Lux window's song header)
+        self.tune_scroll = None                  # (Lux: the Speed & Pitch panel)
         if theme.MODE == "lux":
             self._build_ui_lux()                 # lux_layout.py: the JAMM Lux mockup's window
         else:
@@ -192,7 +193,8 @@ class LayoutMixin:
         self.compact_btn.grid(row=0, column=3, padx=(0, 4))
         self.build_timeline_controls(cnt)      # [tempo BPM] [Time | Beats]
         self._style_compact()
-        self.ruler = tk.Canvas(ruler, height=30, bg=LANE_BG, highlightthickness=0, cursor="xterm")
+        self.ruler = tk.Canvas(ruler, height=round(30 * self.ruler_scale()),
+                               bg=LANE_BG, highlightthickness=0, cursor="xterm")
         self.ruler.grid(row=0, column=1, sticky="ew")
         self.ruler.bind("<Configure>", lambda e: self.draw_ruler())
         self.ruler.bind("<Button-1>", self._ruler_press)

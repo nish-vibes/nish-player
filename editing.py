@@ -10,12 +10,23 @@ Editing: trim a track from either edge, split it with Alt+click (Alt+click on a 
 again), remove a part (click it, Delete).
 All of it only changes which parts of a track are heard (engine.Track.segments): the audio is never
 changed and never moves on the timeline, so dragging an edge back out brings the audio back.
-Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, also a removed track.
+Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z) redoes, also a removed track and changed sections.
+
+Sections (Verse, Chorus ... on the ruler): Notbanken puts them in the project; here they can be added
+(right-click the ruler), renamed (double-click), moved (drag, onto bar lines) and removed. Saving asks
+whether Notbanken should take the changes into the song too (the project then says when:
+"sections_sent").
+
+Loops snap to the beats and sections to the bar lines when bars are shown or the song has its own
+beats (hold Alt for no snapping; Shift moves a section onto any beat).
 """
+import json
+import re
 import struct
 import sys
 import tkinter as tk
 import traceback
+from pathlib import Path
 
 import customtkinter as ctk
 
@@ -26,8 +37,62 @@ from theme import *  # noqa: F401,F403
 from widgets import hover_hint
 
 MIN_PART = 0.02          # seconds: the shortest part a trim or a split leaves
+SECTION_NAMES = ("Intro", "Verse", "Pre-chorus", "Chorus", "Post-chorus", "Bridge", "Solo", "Instrumental",
+                 "Outro")
+SHIFT_MASK = 0x0001
 SNAP_PX = 6              # an edge this close to its neighbour (or the track's end) snaps onto it
 ALT_MASK = 0x20000 if sys.platform == "win32" else 0x0008
+
+
+def base_label(name):
+    """"Verse 2" -> "Verse"."""
+    return re.sub(r"\s+\d+$", "", str(name).strip()) or "Section"
+
+
+def renumber(secs):
+    """Sections in time order, named like Notbanken and NiSH Auto-Lyrics do: "Verse 1", "Verse 2" when
+    there are several verses, otherwise "Chorus", "Chorus 2" from the second one."""
+    out = []
+    for s in secs:
+        try:
+            out.append({"label": base_label(str(s.get("label", ""))), "t": round(float(s["t"]), 3)})
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue                                    # (a broken entry in a project file)
+    out.sort(key=lambda s: s["t"])
+    total = {}
+    for s in out:
+        total[s["label"]] = total.get(s["label"], 0) + 1
+    seen = {}
+    for s in out:
+        k = s["label"]
+        seen[k] = seen.get(k, 0) + 1
+        if k == "Verse" and total[k] > 1 or k != "Verse" and seen[k] > 1:
+            s["label"] = f"{k} {seen[k]}"
+    return out
+
+
+def shift_held(e):
+    try:
+        return bool(int(getattr(e, "state", 0)) & SHIFT_MASK)
+    except (TypeError, ValueError):
+        return False
+
+
+def notbanken_song(folder):
+    """Whether this folder is a song in Notbanken's library (it keeps the song's facts in <Song>.nish)."""
+    try:
+        for p in Path(folder).glob("*.nish"):
+            if p.stat().st_size > 2_000_000:
+                continue
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and "id" in d and "sources" in d and d.get("app") != "NiSH Player":
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def alt_held(e):
@@ -93,12 +158,21 @@ class EditingMixin:
         self.history, self.redo_stack = [], []
         self.cut_sel = None      # (track, index of the selected part)
         self._scissors = None
+        self.sections = []
+        self._sections_ver = 0
+        self._sections_base = "[]"   # the sections as Notbanken last had them (or the user said not to send)
+        self.sections_sent = None    # when the sections were last sent to Notbanken (seconds)
+        self._name_box = None
 
     def reset_editing(self):
         self.timeline = "auto"
         self.set_song_meta({})
         self.history, self.redo_stack = [], []
         self.cut_sel = None
+        self.sections = []
+        self._sections_ver += 1
+        self._sections_base = "[]"
+        self.sections_sent = None
 
     # ----- timeline: time or bars and beats -----
     def set_song_meta(self, meta):
@@ -161,9 +235,25 @@ class EditingMixin:
     def song_bpm(self):
         """The tempo at the Speed setting (tuning to A440 aside), or None when the song brings none and
         the timeline shows time."""
-        if not (self.beats_on() or self.song_meta.get("beats") or self.song_meta.get("bpm")):
+        if not self.tempo_known():
             return None
         return self.grid().bpm * getattr(self, "speed", 1.0)
+
+    def tempo_known(self):
+        m = self.song_meta
+        return self.beats_on() or bool(m.get("beats") or m.get("bpm") or m.get("tempo"))
+
+    # ----- snapping to the beat grid -----
+    def snaps(self):
+        """Loops and sections snap when bars are shown or the song brings its own beats."""
+        return self.beats_on() or bool(self.song_meta.get("beats"))
+
+    def snap_src(self, src, bars=False, free=False):
+        """A place on the timeline (samples) moved to the nearest beat or bar line."""
+        if free or not self.snaps():
+            return src
+        t = self.grid().snap(src / engine.SR, bars=bars) * engine.SR
+        return max(0.0, min(float(self.player.source_length()), t))
 
     # ----- the ruler's corner: [tempo BPM] [Time | Beats] -----
     def build_timeline_controls(self, cnt):
@@ -216,6 +306,8 @@ class EditingMixin:
         """Ctrl+click on the ruler, or a click on the time, switches between time and bars."""
         for k in ("<Control-Button-1>", "<Control-Double-Button-1>"):      # (two quick ones switch twice)
             ruler.bind(k, lambda e: (self.toggle_timeline(), "break")[1])
+        ruler.bind("<Button-3>", self.section_menu)                     # add, rename, remove sections
+        hover_hint(ruler, self._ruler_hint)
         readout.configure(cursor="hand2")
         readout.bind("<Button-1>", lambda e: self.toggle_timeline())
         hover_hint(readout, lambda: "Show minutes and seconds" if self.beats_on() else "Show bars and beats")
@@ -241,20 +333,19 @@ class EditingMixin:
         return f"{g.bpm:.0f}" if abs(g.bpm - round(g.bpm)) < 0.05 else f"{g.bpm:.1f}"
 
     def refresh_tempo(self):
-        """Beats: the tempo next to the track count, which can always be typed."""
+        """The tempo next to the track count: always there, and it can always be typed (empty while no
+        tempo is known)."""
         box = getattr(self, "tempo_box", None)
         if box is None:
             return
-        if not self.beats_on():
-            box.grid_forget()
-            return
-        box.grid(row=0, column=1, padx=(0, 6))
+        if not box.winfo_manager():
+            box.grid(row=0, column=1, padx=(0, 0))
         try:
             typing = self.root.focus_get() is self.tempo_entry._entry
         except (KeyError, tk.TclError):
             typing = False
         if not typing:
-            self.tempo_var.set(self.tempo_text())
+            self.tempo_var.set(self.tempo_text() if self.tempo_known() else "")
 
     def apply_tempo(self):
         """The tempo typed: a steady beat at it. Emptied: the song's own beats (or its BPM) again."""
@@ -273,10 +364,128 @@ class EditingMixin:
         if bpm is None or not 20 <= bpm <= 300:
             self.tempo_var.set(self.tempo_text())
             return
-        if text != self.tempo_text():               # the same number back changes nothing
+        if text != self.tempo_text() or not self.tempo_known():   # the same number back changes nothing
             self.set_song_meta({**meta, "tempo": bpm})
             self._update_title()
         self.tempo_var.set(self.tempo_text())
+
+    # ----- sections: add, rename, move, remove -----
+    def sections_sig(self):
+        return json.dumps(renumber(self.sections), sort_keys=True)
+
+    def set_sections(self, secs, what=None):
+        """New sections (renumbered); with `what`, one step to undo."""
+        before = [dict(s) for s in self.sections]
+        after = renumber(secs)
+        if before == after:
+            return False
+        self.sections = after
+        self._sections_ver += 1
+        if what:
+            self.record(("sections", before, after, what))
+        self.draw_ruler()
+        self._update_title()
+        return True
+
+    def section_index(self, visible):
+        """The index in self.sections of the visible section number `visible` (see _sections)."""
+        secs = self._sections()
+        return secs[visible]["_i"] if 0 <= visible < len(secs) else None
+
+    def add_section(self, src, label=None):
+        t = self.snap_src(src, bars=True) / engine.SR
+        if label is None:
+            self.ask_section_name(self._src_to_x(t * engine.SR), "", lambda name: self.add_section(src, name))
+            return
+        secs = [s for s in self.sections if abs(float(s["t"]) - t) > 0.01] + [{"label": label, "t": t}]
+        self.set_sections(secs, f"Add {label}")
+
+    def rename_section(self, j, label):
+        if j is None or not 0 <= j < len(self.sections) or not label.strip():
+            return
+        secs = [dict(s) for s in self.sections]
+        old = secs[j]["label"]
+        secs[j]["label"] = label.strip()
+        self.set_sections(secs, f"Rename {old}")
+
+    def remove_section(self, j):
+        if j is None or not 0 <= j < len(self.sections):
+            return
+        old = self.sections[j]["label"]
+        self.set_sections(self.sections[:j] + self.sections[j + 1:], f"Remove {old}")
+
+    def ask_section_name(self, x, text, done):
+        """A small name field on the ruler, at x."""
+        self.close_section_name()
+        c = self.ruler
+        var = tk.StringVar(value=text)
+        ent = self._name_box = tk.Entry(c, textvariable=var, font=(MONO, 9), bg=FIELD, fg=TEXT, width=16,
+                                        insertbackground=TEXT, relief="flat", highlightthickness=1,
+                                        highlightcolor=ACCENT, highlightbackground=ACCENT)
+        ent.place(x=max(0, min(x, c.winfo_width() - 130)), y=1)
+
+        def finish(ok):
+            if self._name_box is not ent:
+                return
+            name = var.get().strip()
+            self.close_section_name()
+            self.root.focus_set()
+            if ok and name:
+                done(name)
+        ent.bind("<Return>", lambda e: (finish(True), "break")[1])
+        ent.bind("<KP_Enter>", lambda e: (finish(True), "break")[1])
+        ent.bind("<Escape>", lambda e: (finish(False), "break")[1])
+        ent.bind("<FocusOut>", lambda e: finish(True))
+        ent.focus_set()
+        ent.select_range(0, "end")
+        return ent
+
+    def close_section_name(self):
+        box, self._name_box = self._name_box, None
+        if box is not None:
+            try:
+                box.destroy()
+            except tk.TclError:
+                pass
+
+    def section_menu(self, e):
+        """Right-click on the ruler: add a section here, or rename, loop or remove the one under the mouse."""
+        if not self.lanes:
+            return "break"
+        src = self._x_to_src(e.x)
+        vis = self._section_at(e.x, 0)
+        items = []
+        if vis is not None:
+            j = self.section_index(vis)
+            name = self.sections[j]["label"]
+            items += [("Rename", [(n, lambda n=n: self.rename_section(j, n)) for n in SECTION_NAMES]
+                       + [("Other name…", lambda: self.ask_section_name(
+                           e.x, base_label(name), lambda v: self.rename_section(j, v)))]),
+                      (f"Loop {name}", lambda: self.loop_section(vis)),
+                      (f"Remove {name}", lambda: self.remove_section(j)), None]
+        items.append(("Add a section here", [(n, lambda n=n: self.add_section(src, n)) for n in SECTION_NAMES]
+                      + [("Other name…", lambda: self.add_section(src))]))
+        self._popup(items, e.x_root, e.y_root)
+        return "break"
+
+    def sections_to_send(self):
+        """Whether the sections changed since Notbanken last had them."""
+        return self.sections_sig() != self._sections_base
+
+    def ask_send_sections(self):
+        """Blocking: True = send the changed sections to Notbanken."""
+        box = {}
+        win = self.ask_choice(
+            "Sections changed",
+            "You changed the song's sections (Verse, Chorus …). Send the changes to Notbanken too? It puts "
+            "them into the song, its lyrics and its other projects.",
+            [("Send to Notbanken", "send", True), ("Only this project", "keep", False)],
+            lambda v: box.setdefault("v", v))
+        try:
+            self.root.wait_window(win)
+        except tk.TclError:
+            pass
+        return box.get("v") == "send"
 
     # ----- parts of a track: trim, split, remove -----
     def lane_of(self, track):
@@ -353,7 +562,12 @@ class EditingMixin:
     # ----- undo / redo -----
     def _apply(self, entry, back):
         kind = entry[0]
-        if kind == "parts":
+        if kind == "sections":
+            _, before, after, _ = entry
+            self.sections = [dict(s) for s in (before if back else after)]
+            self._sections_ver += 1
+            self.draw_ruler()
+        elif kind == "parts":
             _, track, before, after, _ = entry
             self.set_parts(track, before if back else after)
         elif kind == "remove":

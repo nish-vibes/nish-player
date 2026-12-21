@@ -4,6 +4,7 @@ Makes a small test song, loads it, clicks through every control, exports, and wr
 gui_smoketest.txt (plus screenshots) to <folder>. Exit code 0 = passed.
 """
 import faulthandler
+import json
 import os
 import sys
 import time
@@ -112,6 +113,78 @@ def run(app, out_dir):
         yield 0.2
         assert not bad, bad
 
+    def fit_check(tag):
+        """Nothing outside the window or squeezed smaller than it wants to be, and nothing to scroll
+        except the list of tracks."""
+        import customtkinter as ctk
+        r = app.root
+        r.update_idletasks()
+        W, H = r.winfo_width(), r.winfo_height()
+        lanes = str(app.lanes_box)
+        bad = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                try:
+                    if not c.winfo_viewable():
+                        continue
+                    x, y = c.winfo_rootx() - r.winfo_rootx(), c.winfo_rooty() - r.winfo_rooty()
+                    cw, ch = c.winfo_width(), c.winfo_height()
+                except Exception:
+                    continue
+                in_lanes = str(c).startswith(lanes)
+                name = f"{type(c).__name__} {str(c)[-40:]}"
+                if x + cw > W + 2 or x < -2:
+                    bad.append(("off the side", name, x, cw, W))
+                elif not in_lanes and (y + ch > H + 2):
+                    bad.append(("below the window", name, y, ch, H))
+                elif isinstance(c, (ctk.CTkButton, ctk.CTkLabel, ctk.CTkEntry, ctk.CTkSegmentedButton)) \
+                        and (cw + 3 < c.winfo_reqwidth() or ch + 3 < c.winfo_reqheight()):
+                    bad.append(("squeezed", name, cw, c.winfo_reqwidth(), ch, c.winfo_reqheight()))
+                walk(c)
+        walk(r)
+        tune = getattr(app, "tune_scroll", None)
+        if tune is not None and tune.winfo_viewable():
+            need, have = tune.winfo_reqheight(), tune._parent_canvas.winfo_height()
+            if need > have + 2:
+                bad.append(("Speed & Pitch panel scrolls", need, have))
+        log(f"{tag}: window {W}x{H}: {'everything fits' if not bad else bad[:8]}")
+        return bad
+
+    def at_150():
+        """Windows display scaling 150 % and 125 % on a 1920 x 1080 screen, at the app's own window size
+        there (app.py: the screen less 60 x 90, at most 1280 wide)."""
+        yield from fit_at(1.5, "1220x630")
+        yield from fit_at(1.25, "1280x774")
+
+    def fit_at(scale, geometry):
+        import customtkinter as ctk
+        r = app.root
+        dpi = ctk.ScalingTracker.get_window_dpi_scaling(r)
+        f = scale / dpi
+        tk0 = float(r.tk.call("tk", "scaling"))
+        ctk.set_widget_scaling(f)
+        ctk.set_window_scaling(f)
+        r.tk.call("tk", "scaling", tk0 * f)
+        geo0 = r.geometry()
+        r.minsize(600, 400)
+        r.geometry(geometry)
+        yield 1.0
+        bad = []
+        pct = round(scale * 100)
+        for mode in ("lux", "dark", "light"):
+            app.apply_theme(mode)
+            yield 1.2
+            shot(f"{pct}-{mode}")
+            bad += fit_check(f"{pct} % {mode}")
+        app.apply_theme("dark")
+        ctk.set_widget_scaling(1.0)
+        ctk.set_window_scaling(1.0)
+        r.tk.call("tk", "scaling", tk0)
+        r.geometry(geo0)
+        yield 1.0
+        assert not bad, bad[:8]
+
     def steps():
         root = app.root
         log(f"window up, drag-and-drop: {app.dnd}, audio device: "
@@ -129,6 +202,10 @@ def run(app, out_dir):
         assert labels == ["Drums", "Other", "Vocals"], labels
         assert app.song_lbl.cget("text") == "My Song", app.song_lbl.cget("text")
         log(f"ok: loaded 3 tracks {labels}, song name 'My Song'")
+        if os.environ.get("NISH_SMOKE_ONLY") == "fit":       # (a quick run of the display-scaling check)
+            yield from at_150()
+            log("GUI SMOKETEST PASSED")
+            return
         yield 0.3
         xs = [app.ruler.coords(i)[0] for i in app.ruler.find_all() if app.ruler.type(i) == "text"]
         assert len(xs) >= 2 and max(xs) - min(xs) > 100, xs     # the time marks spread over the waveform
@@ -1494,7 +1571,8 @@ def run(app, out_dir):
         shot("11-beats")
         app.toggle_timeline()
         yield 0.1
-        assert not app.beats_on() and not app.tempo_box.winfo_ismapped()
+        app.root.update_idletasks()
+        assert not app.beats_on() and app.tempo_box.winfo_ismapped()      # the tempo always shows
         app.timeline = "auto"                       # the song's own beats (from Notbanken): bars by themselves
         app.set_song_meta({"beats": [0.25 + i * 0.5 for i in range(80)], "downbeats": list(range(2, 80, 4)),
                            "bpm": 120, "time_sig": "4/4"})
@@ -1634,6 +1712,113 @@ def run(app, out_dir):
         assert app.beats_on() and abs(app.player.position() - 0.25) < 0.02
         log("ok: Time | Beats switch in the ruler's corner; Ctrl+click on the ruler switches too")
 
+        # ----- form tags (Verse, Chorus …): add, move, rename, remove; sent to Notbanken on save -----
+        SR = engine.SR
+        app.player.set_region(None, None)
+        if app.player.loop:
+            app.toggle_loop()
+        app.refresh_region()
+        app.sections = []
+        app._sections_base = app.sections_sig()
+        app.add_section(SR * 1.4, "Verse")              # bar lines here: 1.25, 3.25, 5.25 s
+        app.add_section(SR * 3.1, "Chorus")
+        app.add_section(SR * 5.6, "Verse")
+        got = [(s["label"], s["t"]) for s in app.sections]
+        assert got == [("Verse 1", 1.25), ("Chorus", 3.25), ("Verse 2", 5.25)], got
+        assert app.sections_to_send() and app.history[-1][0] == "sections"
+        app.undo()
+        assert [s["label"] for s in app.sections] == ["Verse", "Chorus"]
+        app.redo()
+        yield 0.1
+        rc, sc = app.ruler, app.ruler_scale()
+        top = int(5 * sc)
+        x_ch = int(app._src_to_x(3.25 * SR)) + 14
+        rc.event_generate("<Button-1>", x=x_ch, y=top)               # drag the Chorus earlier (Shift: by beats)
+        rc.event_generate("<B1-Motion>", x=int(app._src_to_x(2.8 * SR)), y=top, state=0x0101)
+        rc.event_generate("<ButtonRelease-1>", x=int(app._src_to_x(2.8 * SR)), y=top)
+        yield 0.1
+        assert [s["t"] for s in app.sections] == [1.25, 2.75, 5.25], app.sections
+        assert app.history[-1][-1] == "Move section"
+        app.undo()
+        assert app.sections[1]["t"] == 3.25
+        x_ch += 40                                  # (pressed again where it was pressed: a double-click to Tk)
+        rc.event_generate("<Button-1>", x=x_ch, y=top)               # a click loops it
+        rc.event_generate("<ButtonRelease-1>", x=x_ch, y=top)
+        yield 0.1
+        r = app.player.region
+        assert r and app.player.loop and abs(r[0] / SR - 3.25) < 0.01 and abs(r[1] / SR - 5.25) < 0.01, \
+            (r, app.player.loop, x_ch, top, app._section_hits, app._ruler_hit(x_ch), app._name_box)
+        texts = [rc.itemcget(i, "text") for i in rc.find_all() if rc.type(i) == "text"]
+        assert not any(" – " in x for x in texts), texts                  # no times written in the loop
+        app._ruler_double(Ev(x_ch, top))                             # double-click renames
+        yield 0.1
+        box = app._name_box
+        assert box is not None and box.get() == "Chorus"
+        box.delete(0, "end")
+        box.insert(0, "Bridge")
+        box.event_generate("<Return>")
+        yield 0.1
+        assert [s["label"] for s in app.sections] == ["Verse 1", "Bridge", "Verse 2"], app.sections
+        menus = []
+        app._popup = lambda items, x, y: menus.append(items)        # (the real menu would wait for a click)
+        ev = Ev(x_ch, top)
+        ev.x_root, ev.y_root = 0, 0
+        app.section_menu(ev)
+        names = [m[0] for m in menus[-1] if m]
+        assert names == ["Rename", "Loop Bridge", "Remove Bridge", "Add a section here"], names
+        dict(m for m in menus[-1] if m)["Remove Bridge"]()
+        assert [s["label"] for s in app.sections] == ["Verse 1", "Verse 2"]
+        ev = Ev(int(app._src_to_x(6.9 * SR)), int(20 * sc))
+        ev.x_root, ev.y_root = 0, 0
+        app.section_menu(ev)
+        dict(m for m in menus[-1] if m)["Add a section here"][3][1]()   # Chorus, on the nearest bar line
+        assert [(s["label"], s["t"]) for s in app.sections][-1] == ("Chorus", 7.25), app.sections
+        del app._popup
+        # the loop snaps to the beats (Alt: anywhere)
+        app.player.set_region(None, None)
+        app.refresh_region()
+        y = int(20 * sc)
+        rc.event_generate("<Button-1>", x=int(app._src_to_x(1.1 * SR)), y=y)
+        rc.event_generate("<B1-Motion>", x=int(app._src_to_x(4.4 * SR)), y=y, state=0x0100)
+        rc.event_generate("<ButtonRelease-1>", x=int(app._src_to_x(4.4 * SR)), y=y)
+        yield 0.1
+        r = app.player.region
+        assert abs(r[0] / SR - 1.25) < 1e-3 and abs(r[1] / SR - 4.25) < 1e-3, (r[0] / SR, r[1] / SR)
+        app.player.set_region(None, None)
+        app.refresh_region()
+        rc.event_generate("<Button-1>", x=int(app._src_to_x(0.8 * SR)), y=y)
+        rc.event_generate("<B1-Motion>", x=int(app._src_to_x(4.4 * SR)), y=y, state=0x0100 | editing.ALT_MASK)
+        rc.event_generate("<ButtonRelease-1>", x=int(app._src_to_x(4.4 * SR)), y=y)
+        yield 0.1
+        r = app.player.region
+        assert r and abs(r[0] / SR - 0.8) < 0.05 and abs(r[1] / SR - 4.4) < 0.05, r
+        app.player.set_region(None, None)
+        if app.player.loop:
+            app.toggle_loop()
+        app.refresh_region()
+        # saved in a Notbanken song folder: asked, and the project says when they were sent
+        folder = Path(app.project_path).parent
+        nish = folder / "My Song.nish"
+        nish.write_text(json.dumps({"id": "x", "sources": {}}), encoding="utf-8")
+        asked = []
+        app.ask_send_sections = lambda: asked.append(1) or True
+        assert app.save_project()
+        saved = json.loads(Path(app.project_path).read_text(encoding="utf-8"))
+        assert asked and isinstance(saved.get("sections_sent"), int), saved.get("sections_sent")
+        assert [s["label"] for s in saved["sections"]] == ["Verse 1", "Verse 2", "Chorus"], saved["sections"]
+        assert not app.sections_to_send()
+        assert app.save_project() and len(asked) == 1                    # nothing new: not asked again
+        app.add_section(SR * 3.3, "Solo")
+        app.ask_send_sections = lambda: asked.append(2) and False         # "Only this project"
+        sent = saved["sections_sent"]
+        assert app.save_project() and asked[-1] == 2
+        saved = json.loads(Path(app.project_path).read_text(encoding="utf-8"))
+        assert saved["sections_sent"] == sent and len(saved["sections"]) == 4
+        del app.ask_send_sections
+        nish.unlink()
+        log("ok: form tags on the timeline: added on bar lines, dragged (Shift: beats), renamed, removed, undo; "
+            "a click loops one; the loop snaps to beats (Alt: free); asked to send them to Notbanken on save")
+
         # ----- the same in the Lux look -----
         app.apply_theme("lux")
         yield 0.8
@@ -1648,12 +1833,14 @@ def run(app, out_dir):
         shot("14-lux-beats")
         app.timeline_btns["time"].invoke()
         app.root.update_idletasks()
-        assert not app.tempo_box.winfo_ismapped()
+        assert app.tempo_box.winfo_ismapped() and app._hero["BPM"] == "132", app._hero    # always there
         app.speed_slider.set(1.0)
         app.on_speed(1.0)
         app.apply_theme("dark")
         yield 0.6
         log("ok: Lux: Time | Beats, the tempo, BPM in the song header (with the speed), parts drawn")
+        section("Windows display scaling 150 % and 125 %: everything on screen, nothing to scroll to")
+        yield from at_150()
         app.clear_all()
         yield 0.2
         log("GUI SMOKETEST PASSED")

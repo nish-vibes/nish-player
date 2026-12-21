@@ -36,6 +36,11 @@ def main():
     g = beats.BeatGrid([], [], bpm=None)                           # nothing known: 120, 4/4
     assert abs(g.bpm - 120) < 1e-9 and g.bar_beat(2.0) == (2, 1)
     print("ok: bars and beats from the song's own beats (pickup, drift, past the end) or a steady tempo")
+    # snapping: to the nearest beat, or the nearest bar line
+    g = beats.BeatGrid([0.5 + 0.5 * i for i in range(40)], list(range(0, 40, 4)), None, "4/4")
+    assert abs(g.snap(1.7) - 1.5) < 1e-9 and abs(g.snap(1.8) - 2.0) < 1e-9
+    assert abs(g.snap(1.7, bars=True) - 2.5) < 1e-9 and abs(g.snap(1.4, bars=True) - 0.5) < 1e-9
+    assert abs(g.snap(30.0, bars=True) - 30.5) < 1e-9          # past the song's last beat the grid goes on
     print("BEATS TESTS PASSED")
     return 0
 

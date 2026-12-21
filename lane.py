@@ -57,6 +57,7 @@ class Lane:
         self.dot = ctk.CTkLabel(head, text="", image=icon("dot", self.color, 12), width=14)
         self.name_var = tk.StringVar(value=track.label)
         self.name = ctk.CTkEntry(head, textvariable=self.name_var, font=font(15 if lux else 13, "bold"), height=28,
+                                 width=60 if lux else 140,      # (Lux: as wide as the room beside it)
                                  fg_color=LANE_BG, border_width=1, border_color=LANE_BG,
                                  text_color=TEXT, corner_radius=6)
         self.name.bind("<FocusIn>", lambda e: (self.app.select(self),
